@@ -21,7 +21,9 @@ jobs:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/app.keystore"
+            printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > "$RUNNER_TEMP/app.keystore"
+            echo "secret characters: $(printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=' | wc -c)"
+            keytool -list -keystore "$RUNNER_TEMP/app.keystore" -storepass chartoverlay -alias chart
             echo "KEYSTORE_FILE=$RUNNER_TEMP/app.keystore" >> "$GITHUB_ENV"
           else
             echo "::warning::KEYSTORE_B64 secret missing; temporary key used"
