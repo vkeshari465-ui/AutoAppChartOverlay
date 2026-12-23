@@ -161,7 +161,7 @@ class ExitPopup(private val context: Context) {
         }
         popup.text = text
         popup.background = GradientDrawable().apply {
-            setColor(color)
+            setColor(Color.argb(190, Color.red(color), Color.green(color), Color.blue(color)))
             cornerRadius = 12 * density
         }
     }

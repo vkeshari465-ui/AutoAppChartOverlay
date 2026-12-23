@@ -16,19 +16,27 @@ import kotlin.math.abs
 enum class Signal(val symbol: String, val color: Int) {
     UP("↑", Color.rgb(27, 140, 60)),
     DOWN("↓", Color.rgb(198, 40, 40)),
-    NEUTRAL("•", Color.rgb(97, 97, 97)),
+    NEUTRAL("•", Color.rgb(52, 64, 84)),
     PROTECTED("!", Color.rgb(196, 122, 0))
 }
 
+/** A small see-through pill. Tap for details, long press for the AI check. */
 class ArrowOverlayController(
     private val context: Context,
-    private val onTap: () -> Unit,
     private val onLongPress: () -> Unit
 ) {
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val density = context.resources.displayMetrics.density
     private var view: TextView? = null
     private var signal = Signal.NEUTRAL
+    private var summary = ""
+    private var detail = ""
+    private var expanded = false
+    private var dragging = false
+    private val collapse = Runnable {
+        expanded = false
+        render()
+    }
     private val place = context.getSharedPreferences("pill_position", Context.MODE_PRIVATE)
 
     private val params = WindowManager.LayoutParams(
@@ -39,15 +47,8 @@ class ArrowOverlayController(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = (8 * density).toInt()
-        // Top of screen, so the chart's timeframe label stays readable.
-        y = (34 * density).toInt()
-    }
-
-    init {
-        // Reopen where the user last dragged it.
-        params.x = place.getInt("x", params.x)
-        params.y = place.getInt("y", params.y)
+        x = place.getInt("x", dp(8))
+        y = place.getInt("y", dp(34))
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -55,20 +56,20 @@ class ArrowOverlayController(
         if (view != null) return
         val pill = TextView(context).apply {
             setTextColor(Color.WHITE)
-            textSize = 12f
-            maxLines = 11
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setOnClickListener { onTap() }
-            setOnLongClickListener { onLongPress(); true }
-            elevation = 8 * density
+            textSize = 11f
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
         }
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
-        var dragging = false
-        val longPress = Runnable { if (!dragging) { dragging = true; pill.performLongClick() } }
+        var held = false
+        val longPress = Runnable {
+            held = true
+            onLongPress()
+        }
         pill.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -77,6 +78,7 @@ class ArrowOverlayController(
                     startX = params.x
                     startY = params.y
                     dragging = false
+                    held = false
                     v.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -94,10 +96,20 @@ class ArrowOverlayController(
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(longPress)
-                    if (!dragging) v.performClick()
-                    else place.edit().putInt("x", params.x).putInt("y", params.y).apply()
+                    if (dragging) {
+                        place.edit().putInt("x", params.x).putInt("y", params.y).apply()
+                    } else if (!held) {
+                        expanded = !expanded
+                        v.removeCallbacks(collapse)
+                        if (expanded) v.postDelayed(collapse, 6000L)
+                        render()
+                    }
+                    dragging = false
                 }
-                MotionEvent.ACTION_CANCEL -> v.removeCallbacks(longPress)
+                MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(longPress)
+                    dragging = false
+                }
             }
             true
         }
@@ -111,22 +123,45 @@ class ArrowOverlayController(
     }
 
     fun hide() {
-        view?.let { windowManager.removeView(it) }
+        view?.let {
+            it.removeCallbacks(collapse)
+            windowManager.removeView(it)
+        }
         view = null
+        expanded = false
     }
 
-    fun update(newSignal: Signal, status: String) {
+    fun update(newSignal: Signal, newSummary: String, newDetail: String = "") {
         signal = newSignal
-        showMessage(status)
+        summary = newSummary
+        detail = newDetail
+        render()
     }
 
-    fun showMessage(status: String) {
+    fun showMessage(message: String) = update(signal, message.take(160))
+
+    private fun render() {
         val pill = view ?: return
-        pill.text = "${signal.symbol}  ${status.take(320)}"
+        val text = if (expanded && detail.isNotEmpty()) detail else summary
+        pill.text = "${signal.symbol} ${text.take(360)}"
         pill.background = GradientDrawable().apply {
-            setColor(signal.color)
-            cornerRadius = 18 * density
-            setStroke(dp(2), Color.argb(90, 255, 255, 255))
+            // See-through, so the chart stays visible behind it.
+            val alpha = if (expanded) 215 else 160
+            setColor(Color.argb(alpha, Color.red(signal.color), Color.green(signal.color), Color.blue(signal.color)))
+            cornerRadius = 10 * density
+        }
+    }
+
+    /** Move back to the top of the screen if the pill is sitting on the chart. */
+    fun keepClearOf(chart: Rect) {
+        val pill = view ?: return
+        if (dragging || expanded || pill.height == 0) return
+        val location = IntArray(2)
+        pill.getLocationOnScreen(location)
+        if (location[1] + pill.height > chart.top && location[1] < chart.bottom) {
+            params.y = dp(34)
+            windowManager.updateViewLayout(pill, params)
+            place.edit().putInt("y", params.y).apply()
         }
     }
 
@@ -136,7 +171,7 @@ class ArrowOverlayController(
         if (pill.width == 0) return null
         val location = IntArray(2)
         pill.getLocationOnScreen(location)
-        val pad = dp(24)
+        val pad = dp(4)
         return Rect(
             location[0] - pad, location[1] - pad,
             location[0] + pill.width + pad, location[1] + pill.height + pad

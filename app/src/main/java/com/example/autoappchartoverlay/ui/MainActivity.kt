@@ -169,7 +169,7 @@ class MainActivity : AppCompatActivity() {
         }
         card("Live overlay")
         label("Chart ki jagah apne-aap pehchani jaati hai. Time line (15:00, 18:00) " +
-            "screen par dikhni chahiye. Tap = AI check.")
+            "screen par dikhni chahiye. Pill par tap = poori jaankari, der tak dabao = AI check.")
         button("Start") { start() }
         button("Stop") { stopService(Intent(this, WatchdogOverlayService::class.java)) }
 

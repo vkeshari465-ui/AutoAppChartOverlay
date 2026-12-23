@@ -119,7 +119,7 @@ class WatchdogOverlayService : Service() {
         client = GeminiBiasClient({ store.apiKey }, { store.model }, { store.lessons })
         marker = CandleMarker(this)
         selector = AreaSelector(this)
-        overlay = ArrowOverlayController(this, { requestAiBias() }, { openSelector() })
+        overlay = ArrowOverlayController(this) { requestAiBias() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -352,6 +352,7 @@ class WatchdogOverlayService : Service() {
             overlay.update(Signal.NEUTRAL, "ERROR: chart ki time line nahi dikh rahi\nChart poora screen par rakho")
             return
         }
+        overlay.keepClearOf(area)
         val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
         if (!active || selector.isOpen) return
         val setup = result.setup?.let { it.copy(demoted = record.demoted(it.name)) }
@@ -380,7 +381,18 @@ class WatchdogOverlayService : Service() {
                 else -> result.signal
             }
             val side = setup?.let { (if (weak) "KAMZOR, signal nahi: " else if (it.up) "UP " else "DOWN ") }.orEmpty()
-            overlay.update(signal, "$side${result.label}\n${result.live}\n${countdown()}$history$live$warning")
+            val trend = when {
+                "GIR" in result.live -> "▼ GIR raha"
+                "CHADH" in result.live -> "▲ CHADH raha"
+                else -> "↔ side me"
+            }
+            val brief = setup?.let {
+                if (weak) "kamzor" else (if (it.up) "UP " else "DOWN ") + "${it.hits}/${it.total}"
+            } ?: "pattern nahi"
+            val left = countdown().substringAfter("close: ")
+            val summary = "$trend · $brief\n${minutes}m $left" + if (risks.isEmpty()) "" else "  ⚠${risks.size}"
+            val detail = "$side${result.label}\n${result.live}\n${countdown()}$history$live$warning"
+            overlay.update(signal, summary, detail)
         }
     }
 
