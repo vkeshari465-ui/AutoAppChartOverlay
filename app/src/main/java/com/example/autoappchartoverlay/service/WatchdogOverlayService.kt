@@ -91,6 +91,8 @@ class WatchdogOverlayService : Service() {
     private val exitPopup by lazy { ExitPopup(this) }
     private val record by lazy { SignalRecord(this) }
     private var lastRead = 0L
+    private var axisTop: Int? = null
+    private var lastError = ""
     private var autoFrame: Int? = null
     private var leverage: Int? = null
     private val minutes get() = autoFrame ?: store.timeframe
@@ -263,9 +265,11 @@ class WatchdogOverlayService : Service() {
                     latestFrame = null
                     lastRead = 0L
                     autoFrame = null
+                    lastError = "${e.javaClass.simpleName}: ${e.message}".take(90)
+                    overlay.showMessage("ERROR: $lastError")
                     if (++failures >= 3) {
                         marker.hide()
-                        overlay.showMessage("Error, khud theek karne ki koshish...")
+                        overlay.showMessage("ERROR: $lastError\nKhud theek karne ki koshish...")
                         delay(3000L)
                     }
                 }
@@ -297,7 +301,6 @@ class WatchdogOverlayService : Service() {
             virtualDisplay?.surface = reader?.surface
             overlay.show()
             overlay.update(Signal.NEUTRAL, "Reading...")
-            if (store.chartArea.isEmpty()) openSelector()
         } else {
             aiJob?.cancel()
             virtualDisplay?.surface = null
@@ -307,6 +310,7 @@ class WatchdogOverlayService : Service() {
             autoFrame = null
             record.drop()
             leverage = null
+            axisTop = null
             selector.close()
             marker.hide()
             overlay.hide()
@@ -334,14 +338,20 @@ class WatchdogOverlayService : Service() {
         val frame = latestFrame ?: return
         if (selector.isOpen) return
         val mask = overlay.bounds()
-        if (System.currentTimeMillis() - lastRead > 2000L) {
+        if (System.currentTimeMillis() - lastRead > 1000L) {
             lastRead = System.currentTimeMillis()
             val info = screenReader.read(frame, mask)
             // Keep the last reading while the label is scrolled out of view.
             info.timeframeMinutes?.let { autoFrame = it }
             info.leverage?.let { leverage = it }
+            axisTop = info.axisTop
         }
-        val area = chartArea()
+        val area = liveChartArea()
+        if (area == null) {
+            marker.hide()
+            overlay.update(Signal.NEUTRAL, "ERROR: chart ki time line nahi dikh rahi\nChart poora screen par rakho")
+            return
+        }
         val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
         if (!active || selector.isOpen) return
         val setup = result.setup?.let { it.copy(demoted = record.demoted(it.name)) }
@@ -380,6 +390,15 @@ class WatchdogOverlayService : Service() {
         val left = period - (System.currentTimeMillis() / 1000L) % period
         val source = if (autoFrame != null) "auto" else "manual"
         return "%dm (%s) close: %d:%02d".format(minutes, source, left / 60, left % 60)
+    }
+
+    /** Found from the screen itself: everything between the toolbar and the time labels. */
+    private fun liveChartArea(): Rect? {
+        val bottom = axisTop
+        // Charts of 4 hours and more label dates, so fall back to the saved box there.
+        if (bottom == null) return if (minutes >= 240) chartArea() else null
+        val top = (height * 0.2f).toInt()
+        return if (bottom - top < 100) null else Rect((width * 0.02f).toInt(), top, (width * 0.87f).toInt(), bottom)
     }
 
     private fun chartArea(): Rect {
@@ -422,7 +441,7 @@ class WatchdogOverlayService : Service() {
         val mask = overlay.bounds()
         overlay.showMessage("AI...")
         aiJob = scope.launch {
-            val area = chartArea()
+            val area = liveChartArea() ?: chartArea()
             val local = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
             if (local.signal == Signal.PROTECTED) {
                 overlay.update(Signal.PROTECTED, local.label)

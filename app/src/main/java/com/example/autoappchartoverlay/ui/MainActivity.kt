@@ -168,8 +168,8 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= 33) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         card("Live overlay")
-        label("Pehli baar chart ke around box set karke SAVE dabao. " +
-            "Pill ko der tak dabaoge to box dobara set hoga. Tap = AI check.")
+        label("Chart ki jagah apne-aap pehchani jaati hai. Time line (15:00, 18:00) " +
+            "screen par dikhni chahiye. Tap = AI check.")
         button("Start") { start() }
         button("Stop") { stopService(Intent(this, WatchdogOverlayService::class.java)) }
 

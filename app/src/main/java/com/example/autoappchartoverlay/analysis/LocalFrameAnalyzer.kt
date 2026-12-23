@@ -156,7 +156,10 @@ object LocalFrameAnalyzer {
             return if (hsv[0] in 80f..180f) 1 else if (hsv[0] >= 340f || hsv[0] <= 15f) -1 else 0
         }
         val extra = ArrayList<Candle>()
-        for ((a, b) in candles.zipWithNext()) {
+        // Also look just past the last candle: a tiny forming candle is easy to miss.
+        val last = candles.last()
+        val pairs = candles.zipWithNext() + (last to last.copy(x = last.x + pitch * 3))
+        for ((a, b) in pairs) {
             val slots = Math.round((b.x - a.x).toFloat() / pitch)
             // Very wide holes are not missing candles.
             if (slots < 2 || slots > 6) continue
