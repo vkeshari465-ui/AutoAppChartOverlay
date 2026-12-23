@@ -95,6 +95,7 @@ class WatchdogOverlayService : Service() {
     private var lastError = ""
     private var autoFrame: Int? = null
     private var leverage: Int? = null
+    private var leverageSeen = 0L
     private val minutes get() = autoFrame ?: store.timeframe
     private var width = 0
     private var height = 0
@@ -343,7 +344,12 @@ class WatchdogOverlayService : Service() {
             val info = screenReader.read(frame, mask)
             // Keep the last reading while the label is scrolled out of view.
             info.timeframeMinutes?.let { autoFrame = it }
-            info.leverage?.let { leverage = it }
+            info.leverage?.let {
+                leverage = it
+                leverageSeen = lastRead
+            }
+            // An old value may be wrong after the user changes it, so it expires quickly.
+            if (lastRead - leverageSeen > 5000L) leverage = null
             axisTop = info.axisTop
         }
         val area = liveChartArea()
@@ -390,8 +396,10 @@ class WatchdogOverlayService : Service() {
                 if (weak) "kamzor" else (if (it.up) "UP " else "DOWN ") + "${it.hits}/${it.total}"
             } ?: "pattern nahi"
             val left = countdown().substringAfter("close: ")
-            val summary = "$trend · $brief\n${minutes}m $left" + if (risks.isEmpty()) "" else "  ⚠${risks.size}"
-            val detail = "$side${result.label}\n${result.live}\n${countdown()}$history$live$warning"
+            val lever = leverage?.let { "${it}x" } ?: "lev ?"
+            val summary = "$trend · $brief\n${minutes}m $left · $lever" + if (risks.isEmpty()) "" else "  ⚠${risks.size}"
+            val detail = "$side${result.label}\n${result.live}\n${countdown()}$history$live$warning" +
+                if (leverage == null) "\nLeverage nahi padh paya, khud dekhein" else ""
             overlay.update(signal, summary, detail)
         }
     }

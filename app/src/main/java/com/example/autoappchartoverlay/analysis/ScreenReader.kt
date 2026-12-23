@@ -17,7 +17,7 @@ class ScreenReader {
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val timeframe = Regex("^(1|2|3|5|10|15|30|45)m$|^(1|2|4|6|12)[hH]$|^1[dD]$")
-    private val leverage = Regex("^(\\d{1,3})x$")
+    private val leverage = Regex("^(\\d{1,3})\\s?[xX×]$")
 
     suspend fun read(frame: Bitmap, mask: Rect?): Info = suspendCancellableCoroutine { done ->
         recognizer.process(InputImage.fromBitmap(frame, 0))
@@ -44,12 +44,11 @@ class ScreenReader {
                         val b = w.boundingBox!!
                         leverage.matches(w.text.trim()) && b.right <= t.left + t.height() &&
                             kotlin.math.abs(b.centerY() - t.centerY()) < t.height()
-                    }.maxByOrNull { it.boundingBox!!.right }?.text?.trim()?.dropLast(1)?.toInt()
+                    }.maxByOrNull { it.boundingBox!!.right }?.text?.let { leverage.find(it.trim())?.groupValues?.get(1)?.toInt() }
                 }
                 // Several different values means a selector row, so the choice is unknown.
                 val frames = strings.filter { timeframe.matches(it) }.map(::minutes).distinct()
-                val levers = strings.mapNotNull { leverage.find(it)?.groupValues?.get(1)?.toInt() }.distinct()
-                done.resume(Info(frames.singleOrNull(), selected ?: levers.singleOrNull(), axisTop))
+                done.resume(Info(frames.singleOrNull(), selected, axisTop))
             }
             .addOnFailureListener { done.resume(Info(null, null)) }
     }
