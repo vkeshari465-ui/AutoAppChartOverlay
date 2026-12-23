@@ -319,14 +319,14 @@ class WatchdogOverlayService : Service() {
             }.orEmpty()
             val risks = Risk.check(result.candles, setup, leverage)
             val warning = if (risks.isEmpty()) "" else "\n⚠ RISKY: " + risks.take(3).joinToString("\n• ")
+            // A pattern that mostly failed on this screen is labelled weak.
+            val weak = setup != null && (setup.total < 3 || setup.hits * 2 <= setup.total)
             // Weak evidence is grey, so it never looks like a confident green or red call.
             val signal = when {
                 weak -> Signal.NEUTRAL
                 risks.size >= 2 -> Signal.PROTECTED
                 else -> result.signal
             }
-            // A pattern that mostly failed on this screen is labelled weak.
-            val weak = setup != null && (setup.total < 3 || setup.hits * 2 <= setup.total)
             val side = setup?.let { (if (weak) "KAMZOR, signal nahi: " else if (it.up) "UP " else "DOWN ") }.orEmpty()
             overlay.update(signal, "$side${result.label}\n${countdown()}$history$warning")
         }
