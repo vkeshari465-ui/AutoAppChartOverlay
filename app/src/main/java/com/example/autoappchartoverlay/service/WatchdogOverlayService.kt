@@ -31,6 +31,8 @@ import android.view.WindowManager
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.analysis.LocalFrameAnalyzer
+import com.example.autoappchartoverlay.analysis.Risk
+import com.example.autoappchartoverlay.analysis.ScreenReader
 import com.example.autoappchartoverlay.overlay.AreaSelector
 import com.example.autoappchartoverlay.overlay.ArrowOverlayController
 import com.example.autoappchartoverlay.overlay.CandleMarker
@@ -80,6 +82,11 @@ class WatchdogOverlayService : Service() {
     private var lastQuery = 0L
     private var active = false
     private var aiHoldUntil = 0L
+    private val screenReader = ScreenReader()
+    private var lastRead = 0L
+    private var autoFrame: Int? = null
+    private var leverage: Int? = null
+    private val minutes get() = autoFrame ?: store.timeframe
     private var width = 0
     private var height = 0
 
@@ -257,6 +264,8 @@ class WatchdogOverlayService : Service() {
             drain()
             latestFrame = null
             aiHoldUntil = 0L
+            autoFrame = null
+            leverage = null
             selector.close()
             marker.hide()
             overlay.hide()
@@ -284,12 +293,19 @@ class WatchdogOverlayService : Service() {
         val frame = latestFrame ?: return
         if (selector.isOpen) return
         val mask = overlay.bounds()
+        if (System.currentTimeMillis() - lastRead > 2000L) {
+            lastRead = System.currentTimeMillis()
+            val info = screenReader.read(frame, mask)
+            // Keep the last reading while the label is scrolled out of view.
+            info.timeframeMinutes?.let { autoFrame = it }
+            info.leverage?.let { leverage = it }
+        }
         val area = chartArea()
         val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
         if (!active || selector.isOpen) return
         val setup = result.setup
         marker.show(setup)
-        lastPattern = setup?.let { "${it.name} (${if (it.up) "UP" else "DOWN"}), ${store.timeframe}m chart" }.orEmpty()
+        lastPattern = setup?.let { "${it.name} (${if (it.up) "UP" else "DOWN"}), ${minutes}m chart" }.orEmpty()
         if (result.signal == Signal.PROTECTED) {
             aiHoldUntil = 0L
             overlay.update(Signal.PROTECTED, result.label)
@@ -297,15 +313,20 @@ class WatchdogOverlayService : Service() {
             val history = setup?.let {
                 if (it.total == 0) "\nScreen par pehle nahi bana" else "\nPehle ${it.total} me ${it.hits} sahi"
             }.orEmpty()
-            overlay.update(result.signal, "${result.label}\n${countdown()}$history")
+            val risks = Risk.check(result.candles, setup, leverage)
+            val warning = if (risks.isEmpty()) "" else "\n⚠ RISKY: " + risks.take(3).joinToString("\n• ")
+            val signal = if (risks.size >= 2) Signal.PROTECTED else result.signal
+            val side = setup?.let { if (it.up) "UP " else "DOWN " }.orEmpty()
+            overlay.update(signal, "$side${result.label}\n${countdown()}$history$warning")
         }
     }
 
     /** Time left until the current candle closes. */
     private fun countdown(): String {
-        val period = store.timeframe * 60L
+        val period = minutes * 60L
         val left = period - (System.currentTimeMillis() / 1000L) % period
-        return "%dm candle close: %d:%02d".format(store.timeframe, left / 60, left % 60)
+        val source = if (autoFrame != null) "auto" else "manual"
+        return "%dm (%s) close: %d:%02d".format(minutes, source, left / 60, left % 60)
     }
 
     private fun chartArea(): Rect {
@@ -383,6 +404,7 @@ class WatchdogOverlayService : Service() {
             it.stop()
         }
         projection = null
+        screenReader.close()
         latestFrame = null
         super.onDestroy()
     }

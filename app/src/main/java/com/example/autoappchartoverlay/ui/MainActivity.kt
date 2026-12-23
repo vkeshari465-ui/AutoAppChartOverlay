@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -49,7 +50,9 @@ import java.time.format.DateTimeFormatter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.autoappchartoverlay.BuildConfig
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
+import com.example.autoappchartoverlay.update.Updater
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.service.WatchdogOverlayService
 
@@ -68,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var symbolInput: EditText
     private lateinit var reportView: TextView
     private var reportJob: Job? = null
+    private lateinit var updateStatus: TextView
     private var apps: List<AppEntry> = emptyList()
 
     private val projectionLauncher =
@@ -134,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         button("Save key + model") { save(); refreshReport() }
         card("Trading app")
         appSpinner = add(Spinner(this))
-        label("Chart ka timeframe (trading app me bhi yahi rakho)")
+        label("Timeframe chart se apne-aap padha jaata hai. Na padh paye to ye use hoga:")
         val frames = listOf(1, 3, 5, 15, 30, 60, 240)
         add(Spinner(this)).apply {
             adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
@@ -161,6 +165,10 @@ class MainActivity : AppCompatActivity() {
             "Pill ko der tak dabaoge to box dobara set hoga. Tap = AI check.")
         button("Start") { start() }
         button("Stop") { stopService(Intent(this, WatchdogOverlayService::class.java)) }
+
+        card("App update (build ${BuildConfig.VERSION_CODE})")
+        updateStatus = label("")
+        button("Update check karo") { checkUpdate(true) }
 
         card("Time aur market (live)")
         val clock = label("")
@@ -202,6 +210,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(root) })
         loadApps()
+        if (intent.action == Updater.ACTION_STATUS) onNewIntent(intent) else checkUpdate(false)
     }
 
     override fun onResume() {
@@ -242,6 +251,47 @@ class MainActivity : AppCompatActivity() {
         val left = Duration.between(now, target).seconds
         val clock = "%02d:%02d:%02d".format(left / 3600, left % 3600 / 60, left % 60)
         return if (isOpen) "OPEN, band hoga $clock me" else "BAND, khulega $clock me"
+    }
+
+    private fun checkUpdate(install: Boolean) {
+        if (install && !packageManager.canRequestPackageInstalls()) {
+            toast("Is app ko install ki anumati do, phir dobara dabao")
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        updateStatus.text = "Check ho raha hai..."
+        lifecycleScope.launch {
+            updateStatus.text = try {
+                val release = withContext(Dispatchers.IO) { Updater.latest() }
+                when {
+                    release.build <= BuildConfig.VERSION_CODE -> "App latest hai"
+                    !install -> "Naya build ${release.build} aaya hai. Button dabao."
+                    else -> {
+                        updateStatus.text = "Download ho raha hai..."
+                        withContext(Dispatchers.IO) {
+                            Updater.install(applicationContext, release, MainActivity::class.java)
+                        }
+                        "Install confirm karo"
+                    }
+                }
+            } catch (e: Exception) {
+                "Update fail: ${e.message}"
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action != Updater.ACTION_STATUS) return
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { startActivity(it) }
+            }
+            PackageInstaller.STATUS_SUCCESS -> toast("Update ho gaya")
+            else -> updateStatus.text =
+                "Install fail: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}"
+        }
     }
 
     private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())

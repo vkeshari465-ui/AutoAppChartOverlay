@@ -18,7 +18,10 @@ data class Candle(
 /** hits/total: how often the same rule was followed by a candle in its direction, on screen. */
 data class Setup(val up: Boolean, val name: String, val candle: Candle, val hits: Int, val total: Int)
 
-data class Analysis(val signal: Signal, val label: String, val setup: Setup? = null)
+data class Analysis(
+    val signal: Signal, val label: String, val setup: Setup? = null,
+    val candles: List<Candle> = emptyList()
+)
 
 object LocalFrameAnalyzer {
 
@@ -96,12 +99,13 @@ object LocalFrameAnalyzer {
             }
             x = stop
         }
+        dropAxisLabels(candles)
         if (candles.size < 5) return Analysis(Signal.NEUTRAL, "Candles nahi mili")
 
         // The rightmost candle is still forming, so rules use closed candles only.
         val closed = candles.dropLast(1)
         val found = match(closed, closed.lastIndex)
-            ?: return Analysis(Signal.NEUTRAL, "Koi pattern nahi")
+            ?: return Analysis(Signal.NEUTRAL, "Koi pattern nahi", null, candles)
         var hits = 0
         var total = 0
         for (i in 3 until closed.lastIndex) {
@@ -111,7 +115,21 @@ object LocalFrameAnalyzer {
             if (closed[i + 1].green == past.first) hits++
         }
         val setup = Setup(found.first, found.second, closed.last(), hits, total)
-        return Analysis(if (found.first) Signal.UP else Signal.DOWN, found.second, setup)
+        return Analysis(if (found.first) Signal.UP else Signal.DOWN, found.second, setup, candles)
+    }
+
+    /** Price-axis tags are wider than candles or sit apart from them; they are not candles. */
+    private fun dropAxisLabels(candles: ArrayList<Candle>) {
+        if (candles.size < 5) return
+        val width = candles.map { it.width }.sorted()[candles.size / 2]
+        candles.removeAll { it.width > width * 1.8f }
+        val gaps = candles.zipWithNext { a, b -> b.x - a.x }.sorted()
+        if (gaps.isEmpty()) return
+        val gap = gaps[gaps.size / 2]
+        // Cut everything after a large break on the right side.
+        val cut = (candles.size * 2 / 3 until candles.lastIndex)
+            .firstOrNull { candles[it + 1].x - candles[it].x > gap * 4 }
+        if (cut != null) candles.subList(cut + 1, candles.size).clear()
     }
 
     /** Returns (bullish, pattern name) for the pattern completed at [i]. */

@@ -11,9 +11,19 @@ android {
         applicationId = "com.example.autoappchartoverlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "2.0"
     }
+    val keystore = System.getenv("KEYSTORE_FILE")
+    if (keystore != null) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(keystore)
+            storePassword = "chartoverlay"
+            keyAlias = "chart"
+            keyPassword = "chartoverlay"
+        }
+    }
+    buildFeatures { buildConfig = true }
     buildTypes {
         release { isMinifyEnabled = false }
     }
@@ -25,6 +35,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.appcompat:appcompat:1.7.0")
