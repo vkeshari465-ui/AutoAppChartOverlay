@@ -127,7 +127,16 @@ object LocalFrameAnalyzer {
 
         val forming = candles.last()
         val shape = match(candles, candles.lastIndex)
-        val live = "LIVE candle: " + (if (forming.green) "hari" else "laal") +
+        // Net move over the last 20 candles; screen y is smaller when price is higher.
+        val window = candles.takeLast(20)
+        val size = window.map { it.low - it.high }.average()
+        val rise = window.first().close - window.last().close
+        val trend = when {
+            rise < -size * 2 -> "TREND: ▼ GIR raha (Short girne par kamata, palta to nuksan)"
+            rise > size * 2 -> "TREND: ▲ CHADH raha (Long chadhne par kamata, palta to nuksan)"
+            else -> "TREND: side me, saaf disha nahi"
+        }
+        val live = "$trend\nLIVE candle: " + (if (forming.green) "hari" else "laal") +
             (shape?.let { ", ${it.second} ban raha (pakka nahi)" } ?: "")
 
         // The rightmost candle is still forming, so rules use closed candles only.

@@ -62,7 +62,8 @@ class CandleMarker(private val context: Context) {
             // Keep the label on screen for candles near either edge.
             val half = 50 * d
             val textX = cx.coerceIn(half, maxOf(half, width - half))
-            val y = if (s.up) bottom + 20 * d else top - 10 * d
+            // Over the pale volume bars, which the analyzer ignores.
+            val y = labelY - origin[1] - 8 * d
             val text = (if (s.up) "▲ UP" else "▼ DOWN") + if (weak) " ?" else " setup"
             val wide = paint.measureText(text) / 2 + 5 * d
             // Solid tag so the label stays readable over candles.
@@ -74,8 +75,12 @@ class CandleMarker(private val context: Context) {
     }
     private var attached = false
 
-    fun show(newSetup: Setup?) {
+    private var labelY = 0
+
+    /** [chartBottom] is where the tag goes, so it never hides candles. */
+    fun show(newSetup: Setup?, chartBottom: Int) {
         setup = newSetup
+        labelY = chartBottom
         if (!attached) {
             val params = fullScreenParams(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
             // Android 12+ passes touches through only when alpha is at most 0.8.

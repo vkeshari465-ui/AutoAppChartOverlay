@@ -356,7 +356,7 @@ class WatchdogOverlayService : Service() {
         if (!active || selector.isOpen) return
         val setup = result.setup?.let { it.copy(demoted = record.demoted(it.name)) }
         record.observe(setup, result.candles, minutes)
-        marker.show(setup)
+        marker.show(setup, area.bottom)
         lastPattern = setup?.let { "${it.name} (${if (it.up) "UP" else "DOWN"}), ${minutes}m chart" }.orEmpty()
         if (result.signal == Signal.PROTECTED) {
             aiHoldUntil = 0L
