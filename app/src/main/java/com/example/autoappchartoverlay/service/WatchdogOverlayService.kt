@@ -39,6 +39,8 @@ import com.example.autoappchartoverlay.overlay.ArrowOverlayController
 import com.example.autoappchartoverlay.overlay.CandleMarker
 import com.example.autoappchartoverlay.overlay.Signal
 import com.example.autoappchartoverlay.position.ExitPopup
+import com.example.autoappchartoverlay.ErrorLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,6 +64,7 @@ class WatchdogOverlayService : Service() {
         private const val POLL_MS = 350L
         /** Latest on-screen pattern, used by the market report. */
         @Volatile var lastPattern: String = ""
+        @Volatile var running = false
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -108,6 +111,8 @@ class WatchdogOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
+        ErrorLog.install(this)
         store = SecureStore(this)
         client = GeminiBiasClient({ store.apiKey }, { store.model }, { store.lessons })
         marker = CandleMarker(this)
@@ -146,8 +151,20 @@ class WatchdogOverlayService : Service() {
             createCapture(mp)
             startWatchdog()
             // Exit alerts keep running even when another app is in front.
-            scope.launch { exitPopup.run() }
+            scope.launch {
+                while (isActive) {
+                    try {
+                        exitPopup.run()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ErrorLog.add(this@WatchdogOverlayService, "exit popup", e)
+                        delay(2000L)
+                    }
+                }
+            }
         } catch (e: Exception) {
+            ErrorLog.add(this, "start", e)
             stopSelf()
         }
         return START_NOT_STICKY
@@ -230,11 +247,28 @@ class WatchdogOverlayService : Service() {
     private fun startWatchdog() {
         lastQuery = System.currentTimeMillis() - 60_000L
         watchJob = scope.launch {
+            var failures = 0
             while (isActive) {
-                updateForeground()
-                val interactive = getSystemService(PowerManager::class.java).isInteractive
-                setActive(interactive && foreground == target)
-                if (active) analyzeLatest()
+                try {
+                    updateForeground()
+                    val interactive = getSystemService(PowerManager::class.java).isInteractive
+                    setActive(interactive && foreground == target)
+                    if (active) analyzeLatest()
+                    failures = 0
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ErrorLog.add(this@WatchdogOverlayService, "watch", e)
+                    // Self-heal: drop cached state and start fresh instead of crashing.
+                    latestFrame = null
+                    lastRead = 0L
+                    autoFrame = null
+                    if (++failures >= 3) {
+                        marker.hide()
+                        overlay.showMessage("Error, khud theek karne ki koshish...")
+                        delay(3000L)
+                    }
+                }
                 delay(POLL_MS)
             }
         }
@@ -408,6 +442,7 @@ class WatchdogOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         active = false
         watchJob?.cancel()
         scope.cancel()

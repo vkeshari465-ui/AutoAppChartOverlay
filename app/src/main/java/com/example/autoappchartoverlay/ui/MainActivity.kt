@@ -51,6 +51,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.example.autoappchartoverlay.BuildConfig
+import com.example.autoappchartoverlay.ErrorLog
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
 import com.example.autoappchartoverlay.analysis.SignalRecord
 import com.example.autoappchartoverlay.position.Position
@@ -100,6 +101,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ErrorLog.install(this)
         store = SecureStore(this)
 
         fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -174,6 +176,15 @@ class MainActivity : AppCompatActivity() {
         card("App update (build ${BuildConfig.VERSION_CODE})")
         updateStatus = label("")
         button("Update check karo") { checkUpdate(true) }
+        button("Error report share karo") {
+            val data = ErrorLog.read(this)
+            if (data.isEmpty()) {
+                toast("Koi error record nahi hai")
+            } else {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, data)
+                startActivity(Intent.createChooser(send, "Error report"))
+            }
+        }
 
         card("Signal record (asli hisaab)")
         recordView = label("")
@@ -342,7 +353,10 @@ class MainActivity : AppCompatActivity() {
         return if (isOpen) "OPEN, band hoga $clock me" else "BAND, khulega $clock me"
     }
 
-    private fun checkUpdate(install: Boolean) {
+    private fun checkUpdate(requested: Boolean) {
+        // Updates itself when allowed, but never restarts a running overlay on its own.
+        val install = requested ||
+            (packageManager.canRequestPackageInstalls() && !WatchdogOverlayService.running)
         if (install && !packageManager.canRequestPackageInstalls()) {
             toast("Is app ko install ki anumati do, phir dobara dabao")
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
