@@ -310,7 +310,7 @@ class WatchdogOverlayService : Service() {
         val area = chartArea()
         val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
         if (!active || selector.isOpen) return
-        val setup = result.setup
+        val setup = result.setup?.let { it.copy(demoted = record.demoted(it.name)) }
         record.observe(setup, result.candles, minutes)
         marker.show(setup)
         lastPattern = setup?.let { "${it.name} (${if (it.up) "UP" else "DOWN"}), ${minutes}m chart" }.orEmpty()
@@ -321,10 +321,14 @@ class WatchdogOverlayService : Service() {
             val history = setup?.let {
                 if (it.total == 0) "\nScreen par pehle nahi bana" else "\nPehle ${it.total} me ${it.hits} sahi"
             }.orEmpty()
+            val live = setup?.let {
+                val (hits, total) = record.score(it.name)
+                if (total == 0) "" else "\nLive record: $total me $hits sahi"
+            }.orEmpty()
             val risks = Risk.check(result.candles, setup, leverage)
             val warning = if (risks.isEmpty()) "" else "\n⚠ RISKY: " + risks.take(3).joinToString("\n• ")
             // A pattern that mostly failed on this screen is labelled weak.
-            val weak = setup != null && (setup.total < 3 || setup.hits * 2 <= setup.total)
+            val weak = setup?.weak == true
             // Weak evidence is grey, so it never looks like a confident green or red call.
             val signal = when {
                 weak -> Signal.NEUTRAL
@@ -332,7 +336,7 @@ class WatchdogOverlayService : Service() {
                 else -> result.signal
             }
             val side = setup?.let { (if (weak) "KAMZOR, signal nahi: " else if (it.up) "UP " else "DOWN ") }.orEmpty()
-            overlay.update(signal, "$side${result.label}\n${countdown()}$history$warning")
+            overlay.update(signal, "$side${result.label}\n${countdown()}$history$live$warning")
         }
     }
 

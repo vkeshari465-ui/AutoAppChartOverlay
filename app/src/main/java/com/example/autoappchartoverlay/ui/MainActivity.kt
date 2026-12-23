@@ -176,6 +176,15 @@ class MainActivity : AppCompatActivity() {
 
         card("Signal record (asli hisaab)")
         recordView = label("")
+        button("Record share karo") {
+            val data = SignalRecord(this).export()
+            if (data.isEmpty()) {
+                toast("Abhi record khali hai")
+            } else {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, data)
+                startActivity(Intent.createChooser(send, "Signal record"))
+            }
+        }
         button("Record saaf karo") {
             SignalRecord(this).clear()
             recordView.text = SignalRecord(this).summary()

@@ -16,7 +16,13 @@ data class Candle(
 }
 
 /** hits/total: how often the same rule was followed by a candle in its direction, on screen. */
-data class Setup(val up: Boolean, val name: String, val candle: Candle, val hits: Int, val total: Int)
+data class Setup(
+    val up: Boolean, val name: String, val candle: Candle, val hits: Int, val total: Int,
+    /** True when the app's own live record shows this pattern doing no better than chance. */
+    val demoted: Boolean = false
+) {
+    val weak get() = demoted || total < 3 || hits * 2 <= total
+}
 
 data class Analysis(
     val signal: Signal, val label: String, val setup: Setup? = null,

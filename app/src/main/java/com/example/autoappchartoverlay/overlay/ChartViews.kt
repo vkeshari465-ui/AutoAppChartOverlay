@@ -45,7 +45,7 @@ class CandleMarker(private val context: Context) {
             val top = (s.candle.high - origin[1]).toFloat()
             val bottom = (s.candle.low - origin[1]).toFloat()
             // Blue is ignored by the analyzer.
-            val weak = s.total < 3 || s.hits * 2 <= s.total
+            val weak = s.weak
             // Blue and grey are both ignored by the analyzer.
             val color = if (weak) Color.rgb(125, 125, 135) else Color.rgb(46, 100, 250)
             paint.color = color
