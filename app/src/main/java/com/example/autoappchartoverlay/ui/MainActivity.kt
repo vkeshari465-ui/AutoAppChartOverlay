@@ -40,6 +40,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -156,6 +162,18 @@ class MainActivity : AppCompatActivity() {
         button("Start") { start() }
         button("Stop") { stopService(Intent(this, WatchdogOverlayService::class.java)) }
 
+        card("Time aur market (live)")
+        val clock = label("")
+        clock.textSize = 16f
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    clock.text = marketClock()
+                    delay(1000)
+                }
+            }
+        }
+
         card("Live prices (har 2 second)")
         ticker = label("Loading...")
         ticker.textSize = 16f
@@ -191,6 +209,39 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
         // A new report on the first open of each day.
         if (store.reportDay != today()) refreshReport()
+    }
+
+    private fun marketClock(): String {
+        val now = ZonedDateTime.now()
+        val time = DateTimeFormatter.ofPattern("HH:mm:ss, dd MMM", Locale.US)
+        // NSE and NYSE holidays / early closes for late Dec 2026 and New Year 2027.
+        val india = session(
+            now.withZoneSameInstant(ZoneId.of("Asia/Kolkata")), LocalTime.of(9, 15), LocalTime.of(15, 30),
+            setOf("2026-12-25"), emptyMap()
+        )
+        val us = session(
+            now.withZoneSameInstant(ZoneId.of("America/New_York")), LocalTime.of(9, 30), LocalTime.of(16, 0),
+            setOf("2026-12-25", "2027-01-01"), mapOf("2026-12-24" to LocalTime.of(13, 0))
+        )
+        return "Phone: ${now.format(time)}\nIndia (NSE): $india\nUS (NYSE): $us\nCrypto: 24x7 OPEN"
+    }
+
+    private fun session(
+        now: ZonedDateTime, open: LocalTime, close: LocalTime,
+        holidays: Set<String>, early: Map<String, LocalTime>
+    ): String {
+        fun trading(day: ZonedDateTime) = day.dayOfWeek != DayOfWeek.SATURDAY &&
+            day.dayOfWeek != DayOfWeek.SUNDAY && day.toLocalDate().toString() !in holidays
+        val date = now.toLocalDate().toString()
+        val end = early[date] ?: close
+        val isOpen = trading(now) && !now.toLocalTime().isBefore(open) && now.toLocalTime().isBefore(end)
+        var target = now.with(if (isOpen) end else open)
+        if (!isOpen) {
+            while (!target.isAfter(now) || !trading(target)) target = target.plusDays(1)
+        }
+        val left = Duration.between(now, target).seconds
+        val clock = "%02d:%02d:%02d".format(left / 3600, left % 3600 / 60, left % 60)
+        return if (isOpen) "OPEN, band hoga $clock me" else "BAND, khulega $clock me"
     }
 
     private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
