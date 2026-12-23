@@ -45,11 +45,15 @@ class CandleMarker(private val context: Context) {
             val top = (s.candle.high - origin[1]).toFloat()
             val bottom = (s.candle.low - origin[1]).toFloat()
             // Blue is ignored by the analyzer.
-            paint.color = Color.rgb(46, 100, 250)
+            val weak = s.total < 3 || s.hits * 2 <= s.total
+            // Blue and grey are both ignored by the analyzer.
+            val color = if (weak) Color.rgb(125, 125, 135) else Color.rgb(46, 100, 250)
+            paint.color = color
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2 * d
             canvas.drawRoundRect(
-                cx - s.candle.width, top - 4 * d, cx + s.candle.width, bottom + 4 * d, 4 * d, 4 * d, paint
+                cx - s.candle.width * 0.6f - d, top - 3 * d,
+                cx + s.candle.width * 0.6f + d, bottom + 3 * d, 3 * d, 3 * d, paint
             )
             paint.style = Paint.Style.FILL
             paint.textSize = 12 * d
@@ -59,7 +63,13 @@ class CandleMarker(private val context: Context) {
             val half = 50 * d
             val textX = cx.coerceIn(half, maxOf(half, width - half))
             val y = if (s.up) bottom + 20 * d else top - 10 * d
-            canvas.drawText(if (s.up) "▲ UP setup" else "▼ DOWN setup", textX, y, paint)
+            val text = (if (s.up) "▲ UP" else "▼ DOWN") + if (weak) " ?" else " setup"
+            val wide = paint.measureText(text) / 2 + 5 * d
+            // Solid tag so the label stays readable over candles.
+            paint.color = color
+            canvas.drawRoundRect(textX - wide, y - 13 * d, textX + wide, y + 5 * d, 5 * d, 5 * d, paint)
+            paint.color = Color.WHITE
+            canvas.drawText(text, textX, y, paint)
         }
     }
     private var attached = false

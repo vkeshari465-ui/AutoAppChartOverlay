@@ -29,6 +29,7 @@ class ArrowOverlayController(
     private val density = context.resources.displayMetrics.density
     private var view: TextView? = null
     private var signal = Signal.NEUTRAL
+    private val place = context.getSharedPreferences("pill_position", Context.MODE_PRIVATE)
 
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -41,6 +42,12 @@ class ArrowOverlayController(
         x = (8 * density).toInt()
         // Top of screen, so the chart's timeframe label stays readable.
         y = (34 * density).toInt()
+    }
+
+    init {
+        // Reopen where the user last dragged it.
+        params.x = place.getInt("x", params.x)
+        params.y = place.getInt("y", params.y)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -88,6 +95,7 @@ class ArrowOverlayController(
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(longPress)
                     if (!dragging) v.performClick()
+                    else place.edit().putInt("x", params.x).putInt("y", params.y).apply()
                 }
                 MotionEvent.ACTION_CANCEL -> v.removeCallbacks(longPress)
             }
