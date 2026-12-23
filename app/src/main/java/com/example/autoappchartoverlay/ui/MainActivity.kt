@@ -30,7 +30,19 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.service.WatchdogOverlayService
@@ -46,6 +58,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var modelInput: EditText
     private lateinit var appSpinner: Spinner
     private lateinit var status: TextView
+    private lateinit var ticker: TextView
+    private lateinit var symbolInput: EditText
+    private lateinit var reportView: TextView
+    private var reportJob: Job? = null
     private var apps: List<AppEntry> = emptyList()
 
     private val projectionLauncher =
@@ -109,7 +125,7 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_TEXT
             setText(store.model)
         })
-        button("Save key + model") { save() }
+        button("Save key + model") { save(); refreshReport() }
         card("Trading app")
         appSpinner = add(Spinner(this))
         label("Chart ka timeframe (trading app me bhi yahi rakho)")
@@ -140,21 +156,31 @@ class MainActivity : AppCompatActivity() {
         button("Start") { start() }
         button("Stop") { stopService(Intent(this, WatchdogOverlayService::class.java)) }
 
-        card("Market report (news + 15m / 1h / 4h)")
-        val symbol = add(EditText(this).apply { hint = "Coin / stock, jaise INIT"; setSingleLine() })
-        lateinit var report: TextView
-        button("Report banao") {
-            save()
-            report.text = "News check ho rahi hai, thoda ruko..."
-            val name = symbol.text.toString().trim().ifEmpty { "Bitcoin" }
-            lifecycleScope.launch {
-                report.text = GeminiBiasClient({ store.apiKey }, { store.model })
-                    .marketReport(name, WatchdogOverlayService.lastPattern)
+        card("Live prices (har 2 second)")
+        ticker = label("Loading...")
+        ticker.textSize = 16f
+
+        card("Aaj ka market report")
+        symbolInput = add(EditText(this).apply {
+            hint = "Coin, jaise INIT"
+            setSingleLine()
+            setText(store.symbol)
+        })
+        button("Refresh report") { save(); refreshReport() }
+        reportView = label(store.report.ifEmpty { "API key save karte hi report yahan aayegi." })
+        reportView.setTextIsSelectable(true)
+        reportView.autoLinkMask = Linkify.WEB_URLS
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    val coin = store.symbol
+                    ticker.text = withContext(Dispatchers.IO) {
+                        listOf("BTC", "ETH", coin).distinct().joinToString("\n") { price(it) }
+                    }
+                    delay(2000)
+                }
             }
         }
-        report = label("")
-        report.setTextIsSelectable(true)
-        report.autoLinkMask = Linkify.WEB_URLS
 
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(root) })
         loadApps()
@@ -163,6 +189,43 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        // A new report on the first open of each day.
+        if (store.reportDay != today()) refreshReport()
+    }
+
+    private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun refreshReport() {
+        if (store.apiKey.isEmpty() || reportJob?.isActive == true) return
+        reportView.text = "Aaj ki news check ho rahi hai..."
+        reportJob = lifecycleScope.launch {
+            val text = GeminiBiasClient({ store.apiKey }, { store.model })
+                .marketReport(store.symbol, WatchdogOverlayService.lastPattern)
+            val stamped = "Banaya: " + SimpleDateFormat("dd MMM, HH:mm", Locale.US).format(Date()) + "\n\n" + text
+            // Only a successful report counts as today's report.
+            if (text.endsWith("guarantee nahi.")) {
+                store.report = stamped
+                store.reportDay = today()
+            }
+            reportView.text = stamped
+        }
+    }
+
+    /** Public Binance market data; no key needed. */
+    private fun price(coin: String): String = try {
+        val url = URL("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${coin}USDT")
+        val connection = url.openConnection() as HttpURLConnection
+        connection.connectTimeout = 4000
+        connection.readTimeout = 4000
+        try {
+            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val change = json.getString("priceChangePercent").toDouble()
+            "%s  %s  (%+.2f%% 24h)".format(coin, json.getString("lastPrice").trimEnd('0'), change)
+        } finally {
+            connection.disconnect()
+        }
+    } catch (e: Exception) {
+        "$coin  data nahi mila"
     }
 
     private fun loadApps() {
@@ -186,6 +249,7 @@ class MainActivity : AppCompatActivity() {
             keyInput.hint = "Saved (badalne ke liye type karo)"
         }
         store.model = modelInput.text.toString().trim().ifEmpty { GeminiBiasClient.DEFAULT_MODEL }
+        store.symbol = symbolInput.text.toString().trim().uppercase().removeSuffix("USDT").ifEmpty { "BTC" }
         toast("Saved")
     }
 

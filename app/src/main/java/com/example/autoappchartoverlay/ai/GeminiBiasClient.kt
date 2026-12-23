@@ -47,6 +47,18 @@ class SecureStore(context: Context) {
         get() = prefs.getInt("timeframe", 30)
         set(value) = prefs.edit().putInt("timeframe", value).apply()
 
+    var symbol: String
+        get() = prefs.getString("symbol", "BTC").orEmpty()
+        set(value) = prefs.edit().putString("symbol", value).apply()
+
+    var report: String
+        get() = prefs.getString("report", "").orEmpty()
+        set(value) = prefs.edit().putString("report", value).apply()
+
+    var reportDay: String
+        get() = prefs.getString("report_day", "").orEmpty()
+        set(value) = prefs.edit().putString("report_day", value).apply()
+
     var targetPackage: String
         get() = prefs.getString("target", "").orEmpty()
         set(value) = prefs.edit().putString("target", value).apply()
