@@ -117,6 +117,12 @@ object LocalFrameAnalyzer {
         fillSmallCandles(frame, box, mask, candles)
         if (candles.size < 5) return Analysis(Signal.NEUTRAL, "Candles nahi mili")
 
+        // Each candle opens near the previous close. Big jumps mean something else was read.
+        val recent = candles.takeLast(15)
+        val usual = recent.map { it.low - it.high }.average().coerceAtLeast(4.0)
+        val jumps = recent.zipWithNext().count { (a, b) -> kotlin.math.abs(b.open - a.close) > usual * 1.5 }
+        if (jumps >= 2) return Analysis(Signal.NEUTRAL, "ERROR: candles sahi se nahi padhi ja rahi")
+
         // The rightmost candle is still forming, so rules use closed candles only.
         val closed = candles.dropLast(1)
         val found = match(closed, closed.lastIndex)
