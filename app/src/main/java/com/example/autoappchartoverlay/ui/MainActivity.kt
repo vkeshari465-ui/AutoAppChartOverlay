@@ -53,6 +53,8 @@ import java.util.Locale
 import com.example.autoappchartoverlay.BuildConfig
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
 import com.example.autoappchartoverlay.analysis.SignalRecord
+import com.example.autoappchartoverlay.position.Position
+import com.example.autoappchartoverlay.position.PositionStore
 import com.example.autoappchartoverlay.update.Updater
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.service.WatchdogOverlayService
@@ -178,6 +180,41 @@ class MainActivity : AppCompatActivity() {
             SignalRecord(this).clear()
             recordView.text = SignalRecord(this).summary()
         }
+
+        card("Meri position (live exit alert)")
+        label("Trade lene ke baad bharo. Start dabaya hua hona chahiye. App order band nahi karta.")
+        val positions = PositionStore(this)
+        val saved = positions.load()
+        fun input(hintText: String, value: String, numeric: Boolean) = add(EditText(this).apply {
+            hint = hintText
+            inputType = if (numeric) {
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            }
+            setText(value)
+        })
+        val coin = input("Coin, jaise INIT", saved?.coin ?: store.symbol, false)
+        val sides = add(Spinner(this))
+        sides.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("Long (Buy)", "Short (Sell)"))
+        sides.setSelection(if (saved?.long == false) 1 else 0)
+        val entry = input("Entry price", saved?.entry?.toBigDecimal()?.toPlainString().orEmpty(), true)
+        val money = input("Margin (Rs)", saved?.margin?.toString().orEmpty(), true)
+        val times = input("Leverage", saved?.leverage?.toString().orEmpty(), true)
+        button("Tracking shuru karo") {
+            val name = coin.text.toString().trim().uppercase().removeSuffix("USDT")
+            val e = entry.text.toString().toDoubleOrNull()
+            val a = money.text.toString().toDoubleOrNull()
+            val l = times.text.toString().toDoubleOrNull()
+            if (name.isEmpty() || e == null || a == null || l == null || e <= 0 || a <= 0 || l < 1) {
+                toast("Sab kuch sahi bharo")
+            } else {
+                positions.save(Position(name, sides.selectedItemPosition == 0, e, a, l))
+                toast("Tracking on. Exchange par stop-loss bhi lagao.")
+            }
+        }
+        button("Trade band ho gaya") { positions.clear() }
 
         card("Risk calculator")
         fun field(hintText: String) = add(EditText(this).apply {

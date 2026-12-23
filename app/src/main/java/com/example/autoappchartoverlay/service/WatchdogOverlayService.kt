@@ -38,6 +38,7 @@ import com.example.autoappchartoverlay.overlay.AreaSelector
 import com.example.autoappchartoverlay.overlay.ArrowOverlayController
 import com.example.autoappchartoverlay.overlay.CandleMarker
 import com.example.autoappchartoverlay.overlay.Signal
+import com.example.autoappchartoverlay.position.ExitPopup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,6 +85,7 @@ class WatchdogOverlayService : Service() {
     private var active = false
     private var aiHoldUntil = 0L
     private val screenReader = ScreenReader()
+    private val exitPopup by lazy { ExitPopup(this) }
     private val record by lazy { SignalRecord(this) }
     private var lastRead = 0L
     private var autoFrame: Int? = null
@@ -143,6 +145,8 @@ class WatchdogOverlayService : Service() {
             mp.registerCallback(projectionCallback, handler)
             createCapture(mp)
             startWatchdog()
+            // Exit alerts keep running even when another app is in front.
+            scope.launch { exitPopup.run() }
         } catch (e: Exception) {
             stopSelf()
         }
@@ -404,6 +408,7 @@ class WatchdogOverlayService : Service() {
         watchJob?.cancel()
         scope.cancel()
         overlay.hide()
+        exitPopup.hide()
         marker.hide()
         selector.close()
         virtualDisplay?.release()
