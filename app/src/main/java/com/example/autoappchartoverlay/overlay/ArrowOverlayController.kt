@@ -56,7 +56,7 @@ class ArrowOverlayController(
         val pill = TextView(context).apply {
             setTextColor(Color.WHITE)
             textSize = 12f
-            maxLines = 8
+            maxLines = 11
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setOnClickListener { onTap() }
             setOnLongClickListener { onLongPress(); true }
@@ -122,7 +122,7 @@ class ArrowOverlayController(
 
     fun showMessage(status: String) {
         val pill = view ?: return
-        pill.text = "${signal.symbol}  ${status.take(220)}"
+        pill.text = "${signal.symbol}  ${status.take(320)}"
         pill.background = GradientDrawable().apply {
             setColor(signal.color)
             cornerRadius = 18 * density

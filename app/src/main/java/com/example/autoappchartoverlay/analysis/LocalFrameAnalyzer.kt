@@ -26,7 +26,9 @@ data class Setup(
 
 data class Analysis(
     val signal: Signal, val label: String, val setup: Setup? = null,
-    val candles: List<Candle> = emptyList()
+    val candles: List<Candle> = emptyList(),
+    /** What the still-forming candle looks like right now. It can change until it closes. */
+    val live: String = ""
 )
 
 object LocalFrameAnalyzer {
@@ -123,10 +125,15 @@ object LocalFrameAnalyzer {
         val jumps = recent.zipWithNext().count { (a, b) -> kotlin.math.abs(b.open - a.close) > usual * 1.5 }
         if (jumps >= 2) return Analysis(Signal.NEUTRAL, "ERROR: candles sahi se nahi padhi ja rahi")
 
+        val forming = candles.last()
+        val shape = match(candles, candles.lastIndex)
+        val live = "LIVE candle: " + (if (forming.green) "hari" else "laal") +
+            (shape?.let { ", ${it.second} ban raha (pakka nahi)" } ?: "")
+
         // The rightmost candle is still forming, so rules use closed candles only.
         val closed = candles.dropLast(1)
         val found = match(closed, closed.lastIndex)
-            ?: return Analysis(Signal.NEUTRAL, "Koi pattern nahi", null, candles)
+            ?: return Analysis(Signal.NEUTRAL, "Koi pattern nahi", null, candles, live)
         var hits = 0
         var total = 0
         for (i in 3 until closed.lastIndex) {
@@ -136,7 +143,7 @@ object LocalFrameAnalyzer {
             if (closed[i + 1].green == past.first) hits++
         }
         val setup = Setup(found.first, found.second, closed.last(), hits, total)
-        return Analysis(if (found.first) Signal.UP else Signal.DOWN, found.second, setup, candles)
+        return Analysis(if (found.first) Signal.UP else Signal.DOWN, found.second, setup, candles, live)
     }
 
     /** Price-axis tags are much wider than candles; they are not candles. */

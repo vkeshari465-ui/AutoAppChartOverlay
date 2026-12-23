@@ -380,7 +380,7 @@ class WatchdogOverlayService : Service() {
                 else -> result.signal
             }
             val side = setup?.let { (if (weak) "KAMZOR, signal nahi: " else if (it.up) "UP " else "DOWN ") }.orEmpty()
-            overlay.update(signal, "$side${result.label}\n${countdown()}$history$live$warning")
+            overlay.update(signal, "$side${result.label}\n${result.live}\n${countdown()}$history$live$warning")
         }
     }
 
