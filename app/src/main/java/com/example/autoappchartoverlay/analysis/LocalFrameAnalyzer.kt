@@ -37,7 +37,7 @@ object LocalFrameAnalyzer {
         frame.getPixels(pixels, 0, w, box.left, box.top, w, h)
 
         // Longest vertical green/red run per column. Arrows and dashed lines stay short.
-        val minRun = maxOf(9, frame.width / 130)
+        val minRun = maxOf(8, frame.width / 150)
         val color = IntArray(w)
         val start = IntArray(w)
         val end = IntArray(w)
@@ -83,17 +83,23 @@ object LocalFrameAnalyzer {
             var stop = x
             while (stop < w && color[stop] == color[x]) stop++
             val width = stop - x
-            if (width >= maxOf(5, frame.width / 200)) {
+            val tallest = (x until stop).maxOf { end[it] - start[it] }
+            // Small-bodied candles show up only as a long thin wick.
+            val wickOnly = width >= 2 && tallest >= minRun * 3
+            if (width >= maxOf(5, frame.width / 200) || wickOnly) {
                 val columns = x until stop
                 val high = columns.minOf { start[it] }
                 val low = columns.maxOf { end[it] }
                 // Body: columns away from the thin centre wick.
+                val body = width >= maxOf(5, frame.width / 200)
                 val side = x + width / 5
+                val middle = (high + low) / 2
                 candles.add(
                     Candle(
                         color[x] > 0, box.left + x + width / 2, width,
                         box.top + high, box.top + low,
-                        box.top + start[side], box.top + end[side]
+                        box.top + if (body) start[side] else middle,
+                        box.top + if (body) end[side] else middle
                     )
                 )
             }
@@ -118,18 +124,13 @@ object LocalFrameAnalyzer {
         return Analysis(if (found.first) Signal.UP else Signal.DOWN, found.second, setup, candles)
     }
 
-    /** Price-axis tags are wider than candles or sit apart from them; they are not candles. */
+    /** Price-axis tags are much wider than candles; they are not candles. */
     private fun dropAxisLabels(candles: ArrayList<Candle>) {
         if (candles.size < 5) return
-        val width = candles.map { it.width }.sorted()[candles.size / 2]
+        val bodies = candles.map { it.width }.filter { it >= 5 }.sorted()
+        if (bodies.isEmpty()) return
+        val width = bodies[bodies.size / 2]
         candles.removeAll { it.width > width * 1.8f }
-        val gaps = candles.zipWithNext { a, b -> b.x - a.x }.sorted()
-        if (gaps.isEmpty()) return
-        val gap = gaps[gaps.size / 2]
-        // Cut everything after a large break on the right side.
-        val cut = (candles.size * 2 / 3 until candles.lastIndex)
-            .firstOrNull { candles[it + 1].x - candles[it].x > gap * 4 }
-        if (cut != null) candles.subList(cut + 1, candles.size).clear()
     }
 
     /** Returns (bullish, pattern name) for the pattern completed at [i]. */

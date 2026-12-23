@@ -38,8 +38,9 @@ class ArrowOverlayController(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = (16 * density).toInt()
-        y = (90 * density).toInt()
+        x = (8 * density).toInt()
+        // Top of screen, so the chart's timeframe label stays readable.
+        y = (34 * density).toInt()
     }
 
     @SuppressLint("ClickableViewAccessibility")
