@@ -11,12 +11,13 @@ import kotlin.coroutines.resume
 /** On-device OCR for the chart's timeframe and leverage labels. Nothing leaves the phone. */
 class ScreenReader {
     /** [axisTop] is the top of the chart's time labels, i.e. the bottom edge of the candles. */
-    data class Info(val timeframeMinutes: Int?, val leverage: Int?, val axisTop: Int? = null)
+    data class Info(val timeframeMinutes: Int?, val leverage: Int?, val axisTop: Int? = null, val amount: Double? = null)
 
     private val clock = Regex("^\\d{1,2}:\\d{2}$")
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val timeframe = Regex("^(1|2|3|5|10|15|30|45)m$|^(1|2|4|6|12)[hH]$|^1[dD]$")
+    private val typed = Regex("^\\d[\\d,]*(\\.\\d+)?$")
     private val leverage = Regex("^(\\d{1,3})\\s?[xX×]$")
 
     suspend fun read(frame: Bitmap, mask: Rect?): Info = suspendCancellableCoroutine { done ->
@@ -46,9 +47,18 @@ class ScreenReader {
                             kotlin.math.abs(b.centerY() - t.centerY()) < t.height()
                     }.maxByOrNull { it.boundingBox!!.right }?.text?.let { leverage.find(it.trim())?.groupValues?.get(1)?.toInt() }
                 }
+                // The typed rupee amount sits just under its "Amount" label, left aligned.
+                val amount = words.filter { it.text.startsWith("Amount", true) }.firstNotNullOfOrNull { tag ->
+                    val t = tag.boundingBox!!
+                    words.filter { w ->
+                        val b = w.boundingBox!!
+                        typed.matches(w.text.trim()) && b.top > t.top + t.height() / 2 &&
+                            b.top < t.bottom + t.height() * 3 && kotlin.math.abs(b.left - t.left) < t.height() * 2
+                    }.minByOrNull { it.boundingBox!!.top }?.text?.trim()?.replace(",", "")?.toDoubleOrNull()
+                }
                 // Several different values means a selector row, so the choice is unknown.
                 val frames = strings.filter { timeframe.matches(it) }.map(::minutes).distinct()
-                done.resume(Info(frames.singleOrNull(), selected, axisTop))
+                done.resume(Info(frames.singleOrNull(), selected, axisTop, amount))
             }
             .addOnFailureListener { done.resume(Info(null, null)) }
     }

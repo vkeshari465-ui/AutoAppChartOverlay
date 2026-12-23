@@ -96,6 +96,7 @@ class WatchdogOverlayService : Service() {
     private var autoFrame: Int? = null
     private var leverage: Int? = null
     private var leverageSeen = 0L
+    private var amount: Double? = null
     private val minutes get() = autoFrame ?: store.timeframe
     private var width = 0
     private var height = 0
@@ -311,6 +312,7 @@ class WatchdogOverlayService : Service() {
             autoFrame = null
             record.drop()
             leverage = null
+            amount = null
             axisTop = null
             selector.close()
             marker.hide()
@@ -350,6 +352,7 @@ class WatchdogOverlayService : Service() {
             }
             // An old value may be wrong after the user changes it, so it expires quickly.
             if (lastRead - leverageSeen > 5000L) leverage = null
+            amount = info.amount
             axisTop = info.axisTop
         }
         val area = liveChartArea()
@@ -400,7 +403,14 @@ class WatchdogOverlayService : Service() {
             val summary = "$trend · $brief\n${minutes}m $left · $lever" + if (risks.isEmpty()) "" else "  ⚠${risks.size}"
             val detail = "$side${result.label}\n${result.live}\n${countdown()}$history$live$warning" +
                 if (leverage == null) "\nLeverage nahi padh paya, khud dekhein" else ""
-            overlay.update(signal, summary, detail)
+            // What the typed order stands to lose, shown before anything else.
+            val money = amount
+            val times = leverage
+            val stake = if (money != null && times != null && money >= 100) {
+                "⛔ ₹${money.toLong()} x ${times}x: 1% ulta = ₹${(money * times / 100).toLong()} loss" +
+                    "\n~${100 / times}% ulta = poora paisa khatam\n"
+            } else ""
+            overlay.update(signal, stake + summary, stake + detail)
         }
     }
 
