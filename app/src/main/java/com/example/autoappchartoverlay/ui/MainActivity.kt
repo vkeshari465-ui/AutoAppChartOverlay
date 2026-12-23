@@ -52,6 +52,7 @@ import java.util.Date
 import java.util.Locale
 import com.example.autoappchartoverlay.BuildConfig
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
+import com.example.autoappchartoverlay.analysis.SignalRecord
 import com.example.autoappchartoverlay.update.Updater
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.service.WatchdogOverlayService
@@ -72,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var reportView: TextView
     private var reportJob: Job? = null
     private lateinit var updateStatus: TextView
+    private lateinit var recordView: TextView
     private var apps: List<AppEntry> = emptyList()
 
     private val projectionLauncher =
@@ -170,6 +172,39 @@ class MainActivity : AppCompatActivity() {
         updateStatus = label("")
         button("Update check karo") { checkUpdate(true) }
 
+        card("Signal record (asli hisaab)")
+        recordView = label("")
+        button("Record saaf karo") {
+            SignalRecord(this).clear()
+            recordView.text = SignalRecord(this).summary()
+        }
+
+        card("Risk calculator")
+        fun field(hintText: String) = add(EditText(this).apply {
+            hint = hintText
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        })
+        val amount = field("Margin amount (Rs)")
+        val lever = field("Leverage, jaise 10")
+        val stop = field("Stop-loss kitne % door")
+        lateinit var riskView: TextView
+        button("Nuksan dekho") {
+            val a = amount.text.toString().toDoubleOrNull()
+            val l = lever.text.toString().toDoubleOrNull()
+            val p = stop.text.toString().toDoubleOrNull()
+            riskView.text = if (a == null || l == null || p == null || a <= 0 || l < 1 || p <= 0) {
+                "Teeno number sahi bharo"
+            } else {
+                val loss = minOf(a, a * l * p / 100)
+                val wipe = 100 / l
+                "Position: Rs %.0f\nStop-loss par nuksan: lagbhag Rs %.0f (%.0f%% margin)\n".format(a * l, loss, loss * 100 / a) +
+                    "Lagbhag %.1f%% ulti chaal par poora margin khatam.".format(wipe) +
+                    (if (p >= wipe) "\n⚠ Stop-loss liquidation se door hai, ye bachayega nahi." else "") +
+                    "\nFees aur slippage alag se."
+            }
+        }
+        riskView = label("")
+
         card("Time aur market (live)")
         val clock = label("")
         clock.textSize = 16f
@@ -216,6 +251,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        recordView.text = SignalRecord(this).summary()
         // A new report on the first open of each day.
         if (store.reportDay != today()) refreshReport()
     }

@@ -33,6 +33,7 @@ import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.analysis.LocalFrameAnalyzer
 import com.example.autoappchartoverlay.analysis.Risk
 import com.example.autoappchartoverlay.analysis.ScreenReader
+import com.example.autoappchartoverlay.analysis.SignalRecord
 import com.example.autoappchartoverlay.overlay.AreaSelector
 import com.example.autoappchartoverlay.overlay.ArrowOverlayController
 import com.example.autoappchartoverlay.overlay.CandleMarker
@@ -83,6 +84,7 @@ class WatchdogOverlayService : Service() {
     private var active = false
     private var aiHoldUntil = 0L
     private val screenReader = ScreenReader()
+    private val record by lazy { SignalRecord(this) }
     private var lastRead = 0L
     private var autoFrame: Int? = null
     private var leverage: Int? = null
@@ -265,6 +267,7 @@ class WatchdogOverlayService : Service() {
             latestFrame = null
             aiHoldUntil = 0L
             autoFrame = null
+            record.drop()
             leverage = null
             selector.close()
             marker.hide()
@@ -304,6 +307,7 @@ class WatchdogOverlayService : Service() {
         val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
         if (!active || selector.isOpen) return
         val setup = result.setup
+        record.observe(setup, result.candles, minutes)
         marker.show(setup)
         lastPattern = setup?.let { "${it.name} (${if (it.up) "UP" else "DOWN"}), ${minutes}m chart" }.orEmpty()
         if (result.signal == Signal.PROTECTED) {
