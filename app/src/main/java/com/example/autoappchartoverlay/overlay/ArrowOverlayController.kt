@@ -1,0 +1,125 @@
+package com.example.autoappchartoverlay.overlay
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.TextView
+import kotlin.math.abs
+
+enum class Signal(val symbol: String, val color: Int) {
+    UP("↑", Color.rgb(27, 140, 60)),
+    DOWN("↓", Color.rgb(198, 40, 40)),
+    NEUTRAL("•", Color.rgb(97, 97, 97)),
+    PROTECTED("!", Color.rgb(196, 122, 0))
+}
+
+class ArrowOverlayController(
+    private val context: Context,
+    private val onTap: () -> Unit
+) {
+    private val windowManager = context.getSystemService(WindowManager::class.java)
+    private val density = context.resources.displayMetrics.density
+    private var view: TextView? = null
+    private var signal = Signal.NEUTRAL
+
+    private val params = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = (16 * density).toInt()
+        y = (90 * density).toInt()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun show() {
+        if (view != null) return
+        val pill = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            maxLines = 1
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setOnClickListener { onTap() }
+        }
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        pill.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (abs(dx) > slop || abs(dy) > slop) dragging = true
+                    if (dragging) {
+                        params.x = startX + dx.toInt()
+                        params.y = startY + dy.toInt()
+                        windowManager.updateViewLayout(v, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (!dragging) v.performClick()
+            }
+            true
+        }
+        try {
+            windowManager.addView(pill, params)
+            view = pill
+        } catch (e: RuntimeException) {
+            // Overlay permission was revoked.
+            view = null
+        }
+    }
+
+    fun hide() {
+        view?.let { windowManager.removeView(it) }
+        view = null
+    }
+
+    fun update(newSignal: Signal, status: String) {
+        signal = newSignal
+        showMessage(status)
+    }
+
+    fun showMessage(status: String) {
+        val pill = view ?: return
+        pill.text = "${signal.symbol}  ${status.take(32)}"
+        pill.background = GradientDrawable().apply {
+            setColor(signal.color)
+            cornerRadius = 40 * density
+        }
+    }
+
+    /** Screen area covered by the pill, so analysis does not read its own colors. */
+    fun bounds(): Rect? {
+        val pill = view ?: return null
+        if (pill.width == 0) return null
+        val location = IntArray(2)
+        pill.getLocationOnScreen(location)
+        val pad = dp(24)
+        return Rect(
+            location[0] - pad, location[1] - pad,
+            location[0] + pill.width + pad, location[1] + pill.height + pad
+        )
+    }
+
+    private fun dp(value: Int) = (value * density).toInt()
+}
