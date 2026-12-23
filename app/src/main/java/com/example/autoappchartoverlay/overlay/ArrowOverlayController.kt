@@ -22,7 +22,8 @@ enum class Signal(val symbol: String, val color: Int) {
 
 class ArrowOverlayController(
     private val context: Context,
-    private val onTap: () -> Unit
+    private val onTap: () -> Unit,
+    private val onLongPress: () -> Unit
 ) {
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val density = context.resources.displayMetrics.density
@@ -47,9 +48,11 @@ class ArrowOverlayController(
         val pill = TextView(context).apply {
             setTextColor(Color.WHITE)
             textSize = 15f
-            maxLines = 1
+            maxLines = 3
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setOnClickListener { onTap() }
+            setOnLongClickListener { onLongPress(); true }
+            elevation = 8 * density
         }
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f
@@ -57,6 +60,7 @@ class ArrowOverlayController(
         var startX = 0
         var startY = 0
         var dragging = false
+        val longPress = Runnable { if (!dragging) { dragging = true; pill.performLongClick() } }
         pill.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -65,18 +69,26 @@ class ArrowOverlayController(
                     startX = params.x
                     startY = params.y
                     dragging = false
+                    v.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
-                    if (abs(dx) > slop || abs(dy) > slop) dragging = true
+                    if (abs(dx) > slop || abs(dy) > slop) {
+                        dragging = true
+                        v.removeCallbacks(longPress)
+                    }
                     if (dragging) {
                         params.x = startX + dx.toInt()
                         params.y = startY + dy.toInt()
                         windowManager.updateViewLayout(v, params)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!dragging) v.performClick()
+                MotionEvent.ACTION_UP -> {
+                    v.removeCallbacks(longPress)
+                    if (!dragging) v.performClick()
+                }
+                MotionEvent.ACTION_CANCEL -> v.removeCallbacks(longPress)
             }
             true
         }
@@ -101,10 +113,11 @@ class ArrowOverlayController(
 
     fun showMessage(status: String) {
         val pill = view ?: return
-        pill.text = "${signal.symbol}  ${status.take(32)}"
+        pill.text = "${signal.symbol}  ${status.take(110)}"
         pill.background = GradientDrawable().apply {
             setColor(signal.color)
-            cornerRadius = 40 * density
+            cornerRadius = 18 * density
+            setStroke(dp(2), Color.argb(90, 255, 255, 255))
         }
     }
 

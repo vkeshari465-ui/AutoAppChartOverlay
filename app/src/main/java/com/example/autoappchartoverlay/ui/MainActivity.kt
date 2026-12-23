@@ -7,15 +7,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.graphics.Color
 import android.net.Uri
+import android.text.util.Linkify
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -25,6 +27,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import kotlinx.coroutines.launch
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.service.WatchdogOverlayService
@@ -65,22 +71,35 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         store = SecureStore(this)
 
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val p = (16 * resources.displayMetrics.density).toInt()
-            setPadding(p, p, p, p)
+            setPadding(dp(16), dp(16), dp(16), dp(32))
         }
+        var box = root
         fun <T : View> add(view: T): T {
-            root.addView(view)
+            box.addView(view)
             return view
+        }
+        fun card(title: String) {
+            val card = MaterialCardView(this).apply { radius = dp(16).toFloat() }
+            box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
+            card.addView(box)
+            root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            box.addView(TextView(this).apply { text = title; textSize = 18f; setTextColor(Color.WHITE) })
         }
         fun label(text: String) = add(TextView(this).apply { this.text = text })
         fun button(text: String, action: () -> Unit) =
-            add(Button(this).apply { this.text = text; setOnClickListener { action() } })
+            add(MaterialButton(this).apply { this.text = text; setOnClickListener { action() } })
+
+        add(TextView(this).apply { text = "Chart Overlay"; textSize = 28f; setTextColor(Color.WHITE) })
 
         label("Visual aid only. Financial advice nahi hai. AI galat ho sakta hai. " +
             "Tap-to-refresh par screen ki image Google Gemini ko bheji jaati hai.")
-        label("\nGemini API key")
+        card("Gemini AI")
         keyInput = add(EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             hint = if (store.apiKey.isEmpty()) "API key paste karo" else "Saved (badalne ke liye type karo)"
@@ -91,8 +110,22 @@ class MainActivity : AppCompatActivity() {
             setText(store.model)
         })
         button("Save key + model") { save() }
-        label("\nTarget app")
+        card("Trading app")
         appSpinner = add(Spinner(this))
+        label("Chart ka timeframe (trading app me bhi yahi rakho)")
+        val frames = listOf(1, 3, 5, 15, 30, 60, 240)
+        add(Spinner(this)).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
+                frames.map { if (it < 60) "$it min" else "${it / 60} hour" })
+            setSelection(frames.indexOf(store.timeframe).coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, position: Int, id: Long) {
+                    store.timeframe = frames[position]
+                }
+                override fun onNothingSelected(p: AdapterView<*>?) = Unit
+            }
+        }
+        card("Permissions")
         status = label("")
         button("1. Overlay permission") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -101,8 +134,27 @@ class MainActivity : AppCompatActivity() {
         button("3. Notification permission") {
             if (Build.VERSION.SDK_INT >= 33) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        card("Live overlay")
+        label("Pehli baar chart ke around box set karke SAVE dabao. " +
+            "Pill ko der tak dabaoge to box dobara set hoga. Tap = AI check.")
         button("Start") { start() }
         button("Stop") { stopService(Intent(this, WatchdogOverlayService::class.java)) }
+
+        card("Market report (news + 15m / 1h / 4h)")
+        val symbol = add(EditText(this).apply { hint = "Coin / stock, jaise INIT"; setSingleLine() })
+        lateinit var report: TextView
+        button("Report banao") {
+            save()
+            report.text = "News check ho rahi hai, thoda ruko..."
+            val name = symbol.text.toString().trim().ifEmpty { "Bitcoin" }
+            lifecycleScope.launch {
+                report.text = GeminiBiasClient({ store.apiKey }, { store.model })
+                    .marketReport(name, WatchdogOverlayService.lastPattern)
+            }
+        }
+        report = label("")
+        report.setTextIsSelectable(true)
+        report.autoLinkMask = Linkify.WEB_URLS
 
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(root) })
         loadApps()

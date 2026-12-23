@@ -39,6 +39,14 @@ class SecureStore(context: Context) {
         get() = prefs.getString("model", GeminiBiasClient.DEFAULT_MODEL).orEmpty()
         set(value) = prefs.edit().putString("model", value).apply()
 
+    var chartArea: String
+        get() = prefs.getString("chart_area", "").orEmpty()
+        set(value) = prefs.edit().putString("chart_area", value).apply()
+
+    var timeframe: Int
+        get() = prefs.getInt("timeframe", 30)
+        set(value) = prefs.edit().putInt("timeframe", value).apply()
+
     var targetPackage: String
         get() = prefs.getString("target", "").orEmpty()
         set(value) = prefs.edit().putString("target", value).apply()
@@ -93,6 +101,54 @@ class GeminiBiasClient(
         }
     }
 
+    /** News-grounded outlook using Google Search. Returns report text with sources. */
+    suspend fun marketReport(symbol: String, pattern: String): String {
+        val key = apiKey()
+        if (key.isEmpty()) return "Pehle API key save karo."
+        val now = java.util.Date().toString()
+        val prompt = "Current time: $now. Search the web for the latest news and prices. " +
+            "Reply in simple Hinglish, plain text, no markdown. Cover: 1) crypto market today, " +
+            "2) US market, 3) Indian market, 4) news specific to $symbol, including hacks, delisting, " +
+            "unlocks, 5) high-impact events in the next 24 hours. Then give a scenario for $symbol " +
+            "for the next 15 minutes, 1 hour and 4 hours: bias (up, down or unclear), the reason, " +
+            "and what would prove it wrong. Say unclear when evidence is weak. Never promise a move. " +
+            "Pattern seen on the user's chart: ${pattern.ifEmpty { "none" }}."
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts",
+                JSONArray().put(JSONObject().put("text", prompt)))))
+            .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            .toString().toByteArray()
+        return withContext(Dispatchers.IO) {
+            try {
+                val (code, text) = post(key, body, 90_000)
+                if (code != 200) {
+                    val why = runCatching { JSONObject(text).getJSONObject("error").getString("message") }
+                        .getOrDefault("")
+                    return@withContext "API error $code. $why"
+                }
+                val candidate = JSONObject(text).getJSONArray("candidates").getJSONObject(0)
+                val parts = candidate.getJSONObject("content").getJSONArray("parts")
+                val out = StringBuilder()
+                for (i in 0 until parts.length()) out.append(parts.getJSONObject(i).optString("text"))
+                val chunks = candidate.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+                if (chunks == null || chunks.length() == 0) {
+                    out.append("\n\nWARNING: is jawab me web sources nahi mile. Ispar bharosa mat karo.")
+                } else {
+                    out.append("\n\nSources:")
+                    for (i in 0 until minOf(chunks.length(), 8)) {
+                        val web = chunks.getJSONObject(i).optJSONObject("web") ?: continue
+                        out.append("\n${web.optString("title")}: ${web.optString("uri")}")
+                    }
+                }
+                out.append("\n\nYe andaza hai, guarantee nahi.").toString()
+            } catch (e: IOException) {
+                "Network problem. Dobara try karo."
+            } catch (e: org.json.JSONException) {
+                "AI ka jawab samajh nahi aaya."
+            }
+        }
+    }
+
     private fun encode(frame: Bitmap, mask: Rect?): String {
         val copy = frame.copy(Bitmap.Config.ARGB_8888, true)
         if (mask != null) Canvas(copy).drawRect(mask, Paint().apply { color = Color.BLACK })
@@ -134,13 +190,13 @@ class GeminiBiasClient(
             .toString()
     }
 
-    private fun post(key: String, body: ByteArray): Pair<Int, String> {
+    private fun post(key: String, body: ByteArray, readMs: Int = 20_000): Pair<Int, String> {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${model()}:generateContent")
         val connection = url.openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
-            connection.readTimeout = 20_000
+            connection.readTimeout = readMs
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("x-goog-api-key", key)

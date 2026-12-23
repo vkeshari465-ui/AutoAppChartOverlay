@@ -5,124 +5,132 @@ import android.graphics.Color
 import android.graphics.Rect
 import com.example.autoappchartoverlay.overlay.Signal
 
+/** A candle in screen coordinates (y grows downward). */
+data class Candle(
+    val green: Boolean, val x: Int, val width: Int,
+    val high: Int, val low: Int, val bodyTop: Int, val bodyBottom: Int
+) {
+    val body get() = bodyBottom - bodyTop
+    val open get() = if (green) bodyBottom else bodyTop
+    val close get() = if (green) bodyTop else bodyBottom
+}
+
+/** hits/total: how often the same rule was followed by a candle in its direction, on screen. */
+data class Setup(val up: Boolean, val name: String, val candle: Candle, val hits: Int, val total: Int)
+
+data class Analysis(val signal: Signal, val label: String, val setup: Setup? = null)
+
 object LocalFrameAnalyzer {
 
-    data class Analysis(val signal: Signal, val label: String)
-
-    private data class Candle(val color: Int, var pixels: Int, var sumY: Long, var width: Int)
-
-    private const val NONE = 0
-    private const val GREEN = 1
-    private const val RED = -1
-
-    fun analyze(frame: Bitmap, mask: Rect?): Analysis {
-        // Region of interest: right part of a typical chart, excluding price axis and buttons.
-        val left = (frame.width * 0.40f).toInt()
-        val right = (frame.width * 0.86f).toInt()
-        val top = (frame.height * 0.18f).toInt()
-        val bottom = (frame.height * 0.72f).toInt()
-        val w = right - left
-        val h = bottom - top
-        if (w < 20 || h < 20) return Analysis(Signal.NEUTRAL, "No chart")
-
+    /** Only pixels inside [area] (the user's chart box) are read. */
+    fun analyze(frame: Bitmap, area: Rect, mask: Rect?): Analysis {
+        val box = Rect(area)
+        if (!box.intersect(0, 0, frame.width, frame.height) || box.width() < 60 || box.height() < 60) {
+            return Analysis(Signal.NEUTRAL, "Chart box set karo")
+        }
+        val w = box.width()
+        val h = box.height()
         val pixels = IntArray(w * h)
-        frame.getPixels(pixels, 0, w, left, top, w, h)
+        frame.getPixels(pixels, 0, w, box.left, box.top, w, h)
 
-        val colors = IntArray(w)
-        val counts = IntArray(w)
-        val sums = LongArray(w)
-        var dark = 0
-        var sampled = 0
-        var colored = 0
+        // Longest vertical green/red run per column. Arrows and dashed lines stay short.
+        val minRun = maxOf(9, frame.width / 130)
+        val color = IntArray(w)
+        val start = IntArray(w)
+        val end = IntArray(w)
         val hsv = FloatArray(3)
-
+        var dark = 0
         for (x in 0 until w) {
-            var green = 0
-            var red = 0
-            var greenY = 0L
-            var redY = 0L
-            var y = 0
-            while (y < h) {
-                if (mask == null || !mask.contains(left + x, top + y)) {
+            var runColor = 0
+            var runStart = 0
+            var best = 0
+            for (y in 0..h) {
+                var c = 0
+                if (y < h && (mask == null || !mask.contains(box.left + x, box.top + y))) {
                     val p = pixels[y * w + x]
-                    sampled++
-                    if (Color.red(p) < 8 && Color.green(p) < 8 && Color.blue(p) < 8) {
-                        dark++
-                    } else {
-                        Color.colorToHSV(p, hsv)
-                        if (hsv[1] > 0.45f && hsv[2] > 0.35f) {
-                            if (hsv[0] in 80f..180f) {
-                                green++
-                                greenY += y.toLong()
-                            } else if (hsv[0] >= 340f || hsv[0] <= 15f) {
-                                red++
-                                redY += y.toLong()
-                            }
-                        }
+                    if (Color.red(p) < 8 && Color.green(p) < 8 && Color.blue(p) < 8) dark++
+                    Color.colorToHSV(p, hsv)
+                    if (hsv[1] > 0.45f && hsv[2] > 0.35f) {
+                        if (hsv[0] in 80f..180f) c = 1
+                        else if (hsv[0] >= 340f || hsv[0] <= 15f) c = -1
                     }
                 }
-                y += 2
-            }
-            colored += green + red
-            // Ignore thin horizontal lines: a candle column needs some height.
-            val minimum = maxOf(5, h / 200)
-            if (green >= minimum && green > red) {
-                colors[x] = GREEN
-                counts[x] = green
-                sums[x] = greenY
-            } else if (red >= minimum) {
-                colors[x] = RED
-                counts[x] = red
-                sums[x] = redY
+                if (c != runColor) {
+                    val length = y - runStart
+                    if (runColor != 0 && length >= minRun && length > best) {
+                        best = length
+                        color[x] = runColor
+                        start[x] = runStart
+                        end[x] = y
+                    }
+                    runColor = c
+                    runStart = y
+                }
             }
         }
+        if (dark > pixels.size * 0.98f) return Analysis(Signal.PROTECTED, "PROTECTED")
 
-        if (sampled > 0 && dark.toFloat() / sampled > 0.98f && colored < sampled / 2000) {
-            return Analysis(Signal.PROTECTED, "PROTECTED")
-        }
-
-        // Group adjacent same-color columns into candles, newest (rightmost) first.
         val candles = ArrayList<Candle>()
-        var current: Candle? = null
-        var x = w - 1
-        while (x >= 0 && candles.size < 5) {
-            val color = colors[x]
-            val open = current
-            if (open != null && color != open.color) {
-                if (open.width >= 2) candles.add(open)
-                current = null
+        var x = 0
+        while (x < w) {
+            if (color[x] == 0) {
+                x++
+                continue
             }
-            if (color != NONE) {
-                val c = current ?: Candle(color, 0, 0L, 0).also { current = it }
-                c.pixels += counts[x]
-                c.sumY += sums[x]
-                c.width++
+            var stop = x
+            while (stop < w && color[stop] == color[x]) stop++
+            val width = stop - x
+            if (width >= maxOf(5, frame.width / 200)) {
+                val columns = x until stop
+                val high = columns.minOf { start[it] }
+                val low = columns.maxOf { end[it] }
+                // Body: columns away from the thin centre wick.
+                val side = x + width / 5
+                candles.add(
+                    Candle(
+                        color[x] > 0, box.left + x + width / 2, width,
+                        box.top + high, box.top + low,
+                        box.top + start[side], box.top + end[side]
+                    )
+                )
             }
-            x--
+            x = stop
         }
-        current?.let { if (it.width >= 2 && candles.size < 5) candles.add(it) }
+        if (candles.size < 5) return Analysis(Signal.NEUTRAL, "Candles nahi mili")
 
-        if (candles.size < 2) return Analysis(Signal.NEUTRAL, "No candles")
-
-        // Weighted color score (newest counts most) plus vertical movement of candle centres.
-        var score = 0f
-        var total = 0f
-        candles.forEachIndexed { index, candle ->
-            val weight = (candles.size - index).toFloat()
-            score += weight * candle.color
-            total += weight
+        // The rightmost candle is still forming, so rules use closed candles only.
+        val closed = candles.dropLast(1)
+        val found = match(closed, closed.lastIndex)
+            ?: return Analysis(Signal.NEUTRAL, "Koi pattern nahi")
+        var hits = 0
+        var total = 0
+        for (i in 3 until closed.lastIndex) {
+            val past = match(closed, i) ?: continue
+            if (past.first != found.first || past.second != found.second) continue
+            total++
+            if (closed[i + 1].green == past.first) hits++
         }
-        score /= total
-        val newest = candles.first()
-        val oldest = candles.last()
-        val rise = (oldest.sumY.toFloat() / oldest.pixels) - (newest.sumY.toFloat() / newest.pixels)
-        val drift = if (rise > h * 0.02f) 0.25f else if (rise < -h * 0.02f) -0.25f else 0f
-        val momentum = score + drift
+        val setup = Setup(found.first, found.second, closed.last(), hits, total)
+        return Analysis(if (found.first) Signal.UP else Signal.DOWN, found.second, setup)
+    }
 
+    /** Returns (bullish, pattern name) for the pattern completed at [i]. */
+    private fun match(c: List<Candle>, i: Int): Pair<Boolean, String>? {
+        if (i < 3) return null
+        val a = c[i]
+        val b = c[i - 1]
+        val lowerWick = a.low - a.bodyBottom
+        val upperWick = a.bodyTop - a.high
+        val redsBefore = !c[i - 1].green && !c[i - 2].green
+        val greensBefore = c[i - 1].green && c[i - 2].green
         return when {
-            momentum > 0.35f && newest.color == GREEN -> Analysis(Signal.UP, "Local UP")
-            momentum < -0.35f && newest.color == RED -> Analysis(Signal.DOWN, "Local DOWN")
-            else -> Analysis(Signal.NEUTRAL, "Mixed")
+            a.green && !b.green && a.close < b.open && a.body > b.body -> true to "Bullish engulfing"
+            !a.green && b.green && a.close > b.open && a.body > b.body -> false to "Bearish engulfing"
+            redsBefore && lowerWick > a.body * 2 && upperWick < a.body -> true to "Hammer"
+            greensBefore && upperWick > a.body * 2 && lowerWick < a.body -> false to "Shooting star"
+            a.green && b.green && c[i - 2].green && !c[i - 3].green -> true to "3 green"
+            !a.green && !b.green && !c[i - 2].green && c[i - 3].green -> false to "3 red"
+            else -> null
         }
     }
 }

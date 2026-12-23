@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -30,7 +31,9 @@ import android.view.WindowManager
 import com.example.autoappchartoverlay.ai.GeminiBiasClient
 import com.example.autoappchartoverlay.ai.SecureStore
 import com.example.autoappchartoverlay.analysis.LocalFrameAnalyzer
+import com.example.autoappchartoverlay.overlay.AreaSelector
 import com.example.autoappchartoverlay.overlay.ArrowOverlayController
+import com.example.autoappchartoverlay.overlay.CandleMarker
 import com.example.autoappchartoverlay.overlay.Signal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,13 +55,18 @@ class WatchdogOverlayService : Service() {
         const val EXTRA_TARGET = "target_package"
         private const val CHANNEL = "watchdog"
         private const val NOTIFICATION_ID = 41
-        private const val POLL_MS = 1500L
+        private const val POLL_MS = 350L
+        /** Latest on-screen pattern, used by the market report. */
+        @Volatile var lastPattern: String = ""
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var overlay: ArrowOverlayController
     private lateinit var client: GeminiBiasClient
+    private lateinit var store: SecureStore
+    private lateinit var marker: CandleMarker
+    private lateinit var selector: AreaSelector
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -89,9 +97,11 @@ class WatchdogOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val store = SecureStore(this)
+        store = SecureStore(this)
         client = GeminiBiasClient({ store.apiKey }, { store.model })
-        overlay = ArrowOverlayController(this) { requestAiBias() }
+        marker = CandleMarker(this)
+        selector = AreaSelector(this)
+        overlay = ArrowOverlayController(this, { requestAiBias() }, { openSelector() })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -240,12 +250,15 @@ class WatchdogOverlayService : Service() {
             virtualDisplay?.surface = reader?.surface
             overlay.show()
             overlay.update(Signal.NEUTRAL, "Reading...")
+            if (store.chartArea.isEmpty()) openSelector()
         } else {
             aiJob?.cancel()
             virtualDisplay?.surface = null
             drain()
             latestFrame = null
             aiHoldUntil = 0L
+            selector.close()
+            marker.hide()
             overlay.hide()
         }
     }
@@ -269,14 +282,49 @@ class WatchdogOverlayService : Service() {
             latestFrame = image.use { toBitmap(it) }
         }
         val frame = latestFrame ?: return
+        if (selector.isOpen) return
         val mask = overlay.bounds()
-        val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, mask) }
-        if (!active) return
+        val area = chartArea()
+        val result = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
+        if (!active || selector.isOpen) return
+        val setup = result.setup
+        marker.show(setup)
+        lastPattern = setup?.let { "${it.name} (${if (it.up) "UP" else "DOWN"}), ${store.timeframe}m chart" }.orEmpty()
         if (result.signal == Signal.PROTECTED) {
             aiHoldUntil = 0L
             overlay.update(Signal.PROTECTED, result.label)
         } else if (System.currentTimeMillis() > aiHoldUntil && aiJob?.isActive != true) {
-            overlay.update(result.signal, result.label)
+            val history = setup?.let {
+                if (it.total == 0) "\nScreen par pehle nahi bana" else "\nPehle ${it.total} me ${it.hits} sahi"
+            }.orEmpty()
+            overlay.update(result.signal, "${result.label}\n${countdown()}$history")
+        }
+    }
+
+    /** Time left until the current candle closes. */
+    private fun countdown(): String {
+        val period = store.timeframe * 60L
+        val left = period - (System.currentTimeMillis() / 1000L) % period
+        return "%dm candle close: %d:%02d".format(store.timeframe, left / 60, left % 60)
+    }
+
+    private fun chartArea(): Rect {
+        val saved = store.chartArea.split(",").mapNotNull { it.toFloatOrNull() }
+        val f = if (saved.size == 4) saved else listOf(0.02f, 0.25f, 0.86f, 0.45f)
+        return Rect(
+            (f[0] * width).toInt(), (f[1] * height).toInt(),
+            (f[2] * width).toInt(), (f[3] * height).toInt()
+        )
+    }
+
+    private fun openSelector() {
+        if (!active) return
+        marker.hide()
+        selector.open(chartArea()) {
+            store.chartArea = listOf(
+                it.left.toFloat() / width, it.top.toFloat() / height,
+                it.right.toFloat() / width, it.bottom.toFloat() / height
+            ).joinToString(",")
         }
     }
 
@@ -300,7 +348,8 @@ class WatchdogOverlayService : Service() {
         val mask = overlay.bounds()
         overlay.showMessage("AI...")
         aiJob = scope.launch {
-            val local = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, mask) }
+            val area = chartArea()
+            val local = withContext(Dispatchers.Default) { LocalFrameAnalyzer.analyze(frame, area, mask) }
             if (local.signal == Signal.PROTECTED) {
                 overlay.update(Signal.PROTECTED, local.label)
                 return@launch
@@ -323,6 +372,8 @@ class WatchdogOverlayService : Service() {
         watchJob?.cancel()
         scope.cancel()
         overlay.hide()
+        marker.hide()
+        selector.close()
         virtualDisplay?.release()
         virtualDisplay = null
         reader?.close()
