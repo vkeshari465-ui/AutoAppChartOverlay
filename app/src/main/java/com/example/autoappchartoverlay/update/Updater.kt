@@ -32,7 +32,10 @@ object Updater {
         }
     }
 
-    fun install(context: Context, release: Release, target: Class<*>) {
+    fun install(
+        context: Context, release: Release, target: Class<*>,
+        onProgress: (doneBytes: Long, totalBytes: Long) -> Unit
+    ) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
@@ -43,7 +46,22 @@ object Updater {
             connection.readTimeout = 30_000
             try {
                 session.openWrite("app.apk", 0, -1).use { out ->
-                    connection.inputStream.use { it.copyTo(out) }
+                    val total = connection.contentLengthLong
+                    var done = 0L
+                    var shown = 0L
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            out.write(buffer, 0, count)
+                            done += count
+                            if (done - shown >= 256 * 1024 || done == total) {
+                                shown = done
+                                onProgress(done, total)
+                            }
+                        }
+                    }
                     session.fsync(out)
                 }
             } finally {

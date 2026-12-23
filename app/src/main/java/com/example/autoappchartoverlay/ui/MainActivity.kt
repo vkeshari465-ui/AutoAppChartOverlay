@@ -269,7 +269,15 @@ class MainActivity : AppCompatActivity() {
                     else -> {
                         updateStatus.text = "Download ho raha hai..."
                         withContext(Dispatchers.IO) {
-                            Updater.install(applicationContext, release, MainActivity::class.java)
+                            Updater.install(applicationContext, release, MainActivity::class.java) { done, total ->
+                                val mb = 1024f * 1024f
+                                val text = if (total > 0) {
+                                    "Download: %d%% (%.1f / %.1f MB)".format(done * 100 / total, done / mb, total / mb)
+                                } else {
+                                    "Download: %.1f MB".format(done / mb)
+                                }
+                                runOnUiThread { updateStatus.text = text }
+                            }
                         }
                         "Install confirm karo"
                     }
