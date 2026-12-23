@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var reportJob: Job? = null
     private lateinit var updateStatus: TextView
     private lateinit var recordView: TextView
+    private lateinit var lessonsView: TextView
     private var apps: List<AppEntry> = emptyList()
 
     private val projectionLauncher =
@@ -185,8 +186,13 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent.createChooser(send, "Signal record"))
             }
         }
+        lessonsView = label(store.lessons)
+        button("Record se seekho") { learnFromRecord(true) }
         button("Record saaf karo") {
             SignalRecord(this).clear()
+            store.lessons = ""
+            store.lessonsDay = ""
+            lessonsView.text = ""
             recordView.text = SignalRecord(this).summary()
         }
 
@@ -298,6 +304,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshStatus()
         recordView.text = SignalRecord(this).summary()
+        learnFromRecord(false)
         // A new report on the first open of each day.
         if (store.reportDay != today()) refreshReport()
     }
@@ -384,13 +391,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Once a day, or on request, after enough results have been collected. */
+    private fun learnFromRecord(asked: Boolean) {
+        if (!asked && store.lessonsDay == today()) return
+        val data = SignalRecord(this).export()
+        // The export has one header line.
+        val results = data.lines().size - 1
+        if (results < 30) {
+            if (asked) toast("Kam se kam 30 result chahiye, abhi ${maxOf(results, 0)} hain")
+            return
+        }
+        lifecycleScope.launch {
+            val notes = GeminiBiasClient({ store.apiKey }, { store.model }).learn(data)
+            if (notes != null) {
+                store.lessons = notes
+                store.lessonsDay = today()
+                lessonsView.text = notes
+            } else if (asked) {
+                toast("Seekhna fail hua, API key aur network dekho")
+            }
+        }
+    }
+
     private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     private fun refreshReport() {
         if (store.apiKey.isEmpty() || reportJob?.isActive == true) return
         reportView.text = "Aaj ki news check ho rahi hai..."
         reportJob = lifecycleScope.launch {
-            val text = GeminiBiasClient({ store.apiKey }, { store.model })
+            val text = GeminiBiasClient({ store.apiKey }, { store.model }, { store.lessons })
                 .marketReport(store.symbol, WatchdogOverlayService.lastPattern)
             val stamped = "Banaya: " + SimpleDateFormat("dd MMM, HH:mm", Locale.US).format(Date()) + "\n\n" + text
             // Only a successful report counts as today's report.

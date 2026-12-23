@@ -59,6 +59,15 @@ class SecureStore(context: Context) {
         get() = prefs.getString("report_day", "").orEmpty()
         set(value) = prefs.edit().putString("report_day", value).apply()
 
+    /** Notes the AI wrote from the app's own signal record. */
+    var lessons: String
+        get() = prefs.getString("lessons", "").orEmpty()
+        set(value) = prefs.edit().putString("lessons", value).apply()
+
+    var lessonsDay: String
+        get() = prefs.getString("lessons_day", "").orEmpty()
+        set(value) = prefs.edit().putString("lessons_day", value).apply()
+
     var targetPackage: String
         get() = prefs.getString("target", "").orEmpty()
         set(value) = prefs.edit().putString("target", value).apply()
@@ -66,7 +75,8 @@ class SecureStore(context: Context) {
 
 class GeminiBiasClient(
     private val apiKey: () -> String,
-    private val model: () -> String
+    private val model: () -> String,
+    private val lessons: () -> String = { "" }
 ) {
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -113,6 +123,34 @@ class GeminiBiasClient(
         }
     }
 
+    private fun learned() = lessons().let {
+        if (it.isEmpty()) "" else " Notes from this app's past results, treat as weak evidence: $it"
+    }
+
+    /** Turns the signal log into short notes. Returns null when it fails. */
+    suspend fun learn(csv: String): String? {
+        val key = apiKey()
+        if (key.isEmpty()) return null
+        val prompt = "This is a log of chart pattern markers. hit=1 means the next candle closed in " +
+            "the marked direction. Write at most 8 short notes in simple Hinglish on when markers " +
+            "worked or failed, with the counts behind each. Say clearly when the sample is too small. " +
+            "Do not promise profit.\n$csv"
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts",
+                JSONArray().put(JSONObject().put("text", prompt)))))
+            .toString().toByteArray()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val (code, text) = post(key, body, 60_000)
+                if (code != 200) return@runCatching null
+                val parts = JSONObject(text).getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts")
+                (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("text") }
+                    .take(1500).ifBlank { null }
+            }.getOrNull()
+        }
+    }
+
     /** News-grounded outlook using Google Search. Returns report text with sources. */
     suspend fun marketReport(symbol: String, pattern: String): String {
         val key = apiKey()
@@ -124,7 +162,7 @@ class GeminiBiasClient(
             "unlocks, 5) high-impact events in the next 24 hours. Then give a scenario for $symbol " +
             "for the next 15 minutes, 1 hour and 4 hours: bias (up, down or unclear), the reason, " +
             "and what would prove it wrong. Say unclear when evidence is weak. Never promise a move. " +
-            "Pattern seen on the user's chart: ${pattern.ifEmpty { "none" }}."
+            "Pattern seen on the user's chart: ${pattern.ifEmpty { "none" }}." + learned()
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("parts",
                 JSONArray().put(JSONObject().put("text", prompt)))))
@@ -179,7 +217,7 @@ class GeminiBiasClient(
     private fun buildBody(image: String): String {
         val prompt = "Look at the price chart in this screenshot. Judge the short-term visual bias " +
             "of the most recent candles. Use NEUTRAL with low confidence if unclear or if there is " +
-            "no chart. reason_short must be at most 6 words."
+            "no chart. reason_short must be at most 6 words." + learned()
         val schema = JSONObject()
             .put("type", "OBJECT")
             .put(

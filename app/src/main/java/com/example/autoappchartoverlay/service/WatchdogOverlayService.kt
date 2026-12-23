@@ -109,7 +109,7 @@ class WatchdogOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         store = SecureStore(this)
-        client = GeminiBiasClient({ store.apiKey }, { store.model })
+        client = GeminiBiasClient({ store.apiKey }, { store.model }, { store.lessons })
         marker = CandleMarker(this)
         selector = AreaSelector(this)
         overlay = ArrowOverlayController(this, { requestAiBias() }, { openSelector() })
