@@ -55,8 +55,11 @@ class CandleMarker(private val context: Context) {
             paint.textSize = 12 * d
             paint.textAlign = Paint.Align.CENTER
             paint.isFakeBoldText = true
+            // Keep the label on screen for candles near either edge.
+            val half = 50 * d
+            val textX = cx.coerceIn(half, maxOf(half, width - half))
             val y = if (s.up) bottom + 20 * d else top - 10 * d
-            canvas.drawText(if (s.up) "▲ UP setup" else "▼ DOWN setup", cx, y, paint)
+            canvas.drawText(if (s.up) "▲ UP setup" else "▼ DOWN setup", textX, y, paint)
         }
     }
     private var attached = false

@@ -48,7 +48,7 @@ class ArrowOverlayController(
         if (view != null) return
         val pill = TextView(context).apply {
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 12f
             maxLines = 8
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setOnClickListener { onTap() }

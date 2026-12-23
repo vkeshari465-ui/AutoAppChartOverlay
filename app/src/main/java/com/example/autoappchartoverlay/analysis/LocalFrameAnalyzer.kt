@@ -28,6 +28,8 @@ object LocalFrameAnalyzer {
     /** Only pixels inside [area] (the user's chart box) are read. */
     fun analyze(frame: Bitmap, area: Rect, mask: Rect?): Analysis {
         val box = Rect(area)
+        // The price axis and its coloured tags sit on the right; never read them.
+        box.right = minOf(box.right, (frame.width * 0.87f).toInt())
         if (!box.intersect(0, 0, frame.width, frame.height) || box.width() < 60 || box.height() < 60) {
             return Analysis(Signal.NEUTRAL, "Chart box set karo")
         }
@@ -106,6 +108,7 @@ object LocalFrameAnalyzer {
             x = stop
         }
         dropAxisLabels(candles)
+        fillSmallCandles(frame, box, mask, candles)
         if (candles.size < 5) return Analysis(Signal.NEUTRAL, "Candles nahi mili")
 
         // The rightmost candle is still forming, so rules use closed candles only.
@@ -131,6 +134,57 @@ object LocalFrameAnalyzer {
         if (bodies.isEmpty()) return
         val width = bodies[bodies.size / 2]
         candles.removeAll { it.width > width * 1.8f }
+    }
+
+    /** Candles sit on an even grid; look for tiny ones in the empty slots. */
+    private fun fillSmallCandles(frame: Bitmap, box: Rect, mask: Rect?, candles: ArrayList<Candle>) {
+        if (candles.size < 5) return
+        val gaps = candles.zipWithNext { a, b -> b.x - a.x }.sorted()
+        val pitch = gaps[gaps.size / 2]
+        if (pitch < 6) return
+        val hsv = FloatArray(3)
+        fun colorAt(x: Int, y: Int): Int {
+            if (mask != null && mask.contains(x, y)) return 0
+            Color.colorToHSV(frame.getPixel(x, y), hsv)
+            if (hsv[1] <= 0.3f || hsv[2] <= 0.35f) return 0
+            return if (hsv[0] in 80f..180f) 1 else if (hsv[0] >= 340f || hsv[0] <= 15f) -1 else 0
+        }
+        val extra = ArrayList<Candle>()
+        for ((a, b) in candles.zipWithNext()) {
+            val slots = Math.round((b.x - a.x).toFloat() / pitch)
+            // Very wide holes are not missing candles.
+            if (slots < 2 || slots > 6) continue
+            for (k in 1 until slots) {
+                val cx = a.x + (b.x - a.x) * k / slots
+                val top = maxOf(box.top, minOf(a.high, b.high) - pitch * 2)
+                val bottom = minOf(box.bottom, maxOf(a.low, b.low) + pitch * 2)
+                var bestColor = 0
+                var bestTop = 0
+                var bestBottom = 0
+                for (x in maxOf(box.left, cx - 3)..minOf(box.right - 1, cx + 3)) {
+                    var run = 0
+                    var start = top
+                    for (y in top..bottom) {
+                        val c = if (y < bottom) colorAt(x, y) else 0
+                        if (c != run) {
+                            if (run != 0 && y - start >= 6 && y - start > bestBottom - bestTop) {
+                                bestColor = run
+                                bestTop = start
+                                bestBottom = y
+                            }
+                            run = c
+                            start = y
+                        }
+                    }
+                }
+                if (bestColor != 0) {
+                    val middle = (bestTop + bestBottom) / 2
+                    extra.add(Candle(bestColor > 0, cx, a.width, bestTop, bestBottom, middle, middle))
+                }
+            }
+        }
+        candles.addAll(extra)
+        candles.sortBy { it.x }
     }
 
     /** Returns (bullish, pattern name) for the pattern completed at [i]. */
